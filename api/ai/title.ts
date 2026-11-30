@@ -1,0 +1,45 @@
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { requireAuthUser } from '../_lib/auth';
+import { checkAiKillSwitch, createGeminiClient } from '../_lib/gemini';
+import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http';
+import { TITLE_SYSTEM_PROMPT } from '../_lib/prompts';
+import { getServerEnv } from '../_lib/supabase';
+import { ChatTitleRequestSchema } from '../_lib/validation';
+
+export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
+  if (req.method !== 'POST') {
+    methodNotAllowed(res, ['POST']);
+    return;
+  }
+
+  const user = await requireAuthUser(req, res);
+  if (!user) return;
+  if (!checkAiKillSwitch(res)) return;
+
+  const parsed = ChatTitleRequestSchema.safeParse(getJsonBody(req));
+  if (!parsed.success) {
+    sendJson(res, 400, { code: 'invalid_input', message: 'Pesan awal tidak valid.' });
+    return;
+  }
+
+  const env = getServerEnv();
+  const fallback = parsed.data.firstMessage
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 6)
+    .join(' ');
+
+  try {
+    const ai = createGeminiClient(env.geminiApiKey);
+    const response = await ai.models.generateContent({
+      model: env.geminiModelLite,
+      contents: [{ role: 'user', parts: [{ text: parsed.data.firstMessage }] }],
+      config: { systemInstruction: TITLE_SYSTEM_PROMPT },
+    });
+    const clean = (response.text || '').replace(/["'*#]/g, '').trim();
+    sendJson(res, 200, { title: clean ? clean.split(/\s+/).slice(0, 6).join(' ') : fallback });
+  } catch {
+    sendJson(res, 200, { title: fallback || 'Obrolan Baru' });
+  }
+}

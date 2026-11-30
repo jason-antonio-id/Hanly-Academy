@@ -1,0 +1,49 @@
+{
+  "name": "hanly-academy",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port=3000 --host=0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview",
+    "clean": "rm -rf dist",
+    "lint": "tsc --noEmit && npm run check:demo",
+    "test": "vitest run",
+    "check:dates": "node scripts/check-dates.mjs",
+    "check:tokens": "node scripts/check-tokens.mjs",
+    "check:demo": "node scripts/check-demo.mjs",
+    "check:secrets": "node scripts/check-secrets.mjs",
+    "db:types": "supabase gen types typescript --local > src/lib/supabase/database.types.ts"
+  },
+  "dependencies": {
+    "@fontsource/material-symbols-outlined": "^5.3.9",
+    "@fontsource/noto-serif-sc": "^5.3.1",
+    "@fontsource/plus-jakarta-sans": "^5.3.0",
+    "@google/genai": "^3.6.1",
+    "@supabase/supabase-js": "^2.119.2",
+    "@tailwindcss/vite": "^4.3.3",
+    "@testing-library/react": "^16.3.3",
+    "@vercel/node": "^34.0.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "happy-dom": "^21.0.4",
+    "lucide-react": "^0.546.0",
+    "motion": "^14.11.1",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "react-router-dom": "^7.18.5",
+    "vite": "^8.3.0",
+    "vite-plugin-pwa": "^2.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.4.21",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}

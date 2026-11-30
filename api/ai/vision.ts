@@ -1,0 +1,104 @@
+import crypto from 'node:crypto';
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { requireAuthUser } from '../_lib/auth';
+import {
+  checkAiKillSwitch,
+  checkStudentClassAccessAndConsent,
+  createGeminiClient,
+  enforceAiQuotasAndRateLimits,
+  enforcePrivacyPayload,
+  generateJsonWithRetry,
+  logAiRunMetadata,
+} from '../_lib/gemini';
+import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http';
+import { SERVER_PROMPT_VERSION, VISION_SYSTEM_PROMPT } from '../_lib/prompts';
+import { getServerEnv } from '../_lib/supabase';
+import { VisionRequestSchema } from '../_lib/validation';
+
+export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
+  if (req.method !== 'POST') {
+    methodNotAllowed(res, ['POST']);
+    return;
+  }
+
+  const user = await requireAuthUser(req, res);
+  if (!user) return;
+
+  const env = getServerEnv();
+  if (!checkAiKillSwitch(res, env.aiVisionEnabled)) return;
+
+  const body = getJsonBody(req);
+  if (!enforcePrivacyPayload(body, res)) return;
+
+  const parsed = VisionRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    sendJson(res, 400, {
+      code: 'invalid_input',
+      message: parsed.error.issues[0]?.message || 'Permintaan Foto Kata tidak valid.',
+    });
+    return;
+  }
+
+  const data = parsed.data;
+  if (!data.imageBase64 && !data.hintLabel) {
+    sendJson(res, 400, { code: 'invalid_input', message: 'Lampirkan foto atau nama benda terlebih dahulu.' });
+    return;
+  }
+
+  if (!(await checkStudentClassAccessAndConsent(user, data.classId, res))) return;
+  if (!(await enforceAiQuotasAndRateLimits(user, data.classId, 'foto_kata', res))) return;
+
+  const startedAt = Date.now();
+  const userPrompt = JSON.stringify({
+    promptVersion: SERVER_PROMPT_VERSION,
+    hskLevel: data.hskLevel,
+    hintLabel: data.hintLabel || undefined,
+    note: 'Identifikasi satu benda utama pada foto terlampir dan beri kosakata Mandarin Sederhana.',
+  });
+
+  try {
+    const ai = createGeminiClient(env.geminiApiKey);
+    const out = await generateJsonWithRetry({
+      ai,
+      model: env.geminiModel,
+      systemInstruction: VISION_SYSTEM_PROMPT,
+      userPrompt,
+      inlineImage: data.imageBase64 ? { mimeType: data.mimeType || 'image/jpeg', data: data.imageBase64 } : undefined,
+    });
+    const hash = crypto.createHash('sha256').update(JSON.stringify(out)).digest('hex').slice(0, 16);
+    await logAiRunMetadata({
+      userId: user.id,
+      classId: data.classId,
+      feature: 'vision_analyze',
+      scope: user.role,
+      pseudonymId: data.pseudonymId,
+      model: env.geminiModel,
+      promptVersion: SERVER_PROMPT_VERSION,
+      inputSummary: `Foto Kata (${data.hskLevel})`,
+      outputHash: hash,
+      status: 'success',
+      durationMs: Date.now() - startedAt,
+    });
+    sendJson(res, 200, out);
+  } catch (err) {
+    const isTimeout = err instanceof Error && err.message === 'AI_TIMEOUT';
+    await logAiRunMetadata({
+      userId: user.id,
+      classId: data.classId,
+      feature: 'vision_analyze',
+      scope: user.role,
+      pseudonymId: data.pseudonymId,
+      model: env.geminiModel,
+      promptVersion: SERVER_PROMPT_VERSION,
+      inputSummary: `Foto Kata (${data.hskLevel})`,
+      outputHash: 'error',
+      status: 'error',
+      errorCode: isTimeout ? 'timeout' : 'model_error',
+      durationMs: Date.now() - startedAt,
+    });
+    sendJson(res, isTimeout ? 504 : 502, {
+      code: isTimeout ? 'timeout' : 'model_error',
+      message: isTimeout ? 'Waktu tunggu identifikasi gambar habis.' : 'Gagal mengenali benda dari gambar.',
+    });
+  }
+}

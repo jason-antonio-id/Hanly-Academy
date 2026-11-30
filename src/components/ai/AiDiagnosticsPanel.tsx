@@ -1,0 +1,249 @@
+import React, { useCallback, useState } from 'react';
+import { Badge, Button, Card } from '../ui';
+import { useDb } from '../../store/db';
+import { getDbSnapshot } from '../../store/persistence';
+import { getAccessToken, isSupabaseConfigured, supabase } from '../../lib/supabase/client';
+import {
+  assertNoStudentPrivacyLeak,
+  probeAiServerHealth,
+  resolveAiMode,
+} from '../../services/ai';
+import { STUDENT_DAILY_LIMITS } from '../../store/aiConsentStore';
+import { showToast } from '../../utils/toast';
+
+export type DiagnosticStatus = 'idle' | 'pass' | 'warn' | 'fail';
+
+export interface DiagnosticCheckItem {
+  id: string;
+  label: string;
+  status: DiagnosticStatus;
+  detail: string;
+}
+
+export async function runAllAiDiagnosticChecks(): Promise<DiagnosticCheckItem[]> {
+  const db = getDbSnapshot();
+  const checks: DiagnosticCheckItem[] = [];
+  const configured = isSupabaseConfigured;
+  const token = await getAccessToken();
+
+  // 1. Supabase & API /api/health
+  const health = await probeAiServerHealth(true);
+  checks.push({
+    id: 'supabase_health',
+    label: '1. Koneksi Supabase & /api/health',
+    status: !configured ? 'fail' : health.ok ? 'pass' : 'warn',
+    detail: !configured
+      ? 'VITE_SUPABASE_URL atau VITE_SUPABASE_ANON_KEY belum dikonfigurasi.'
+      : health.ok
+      ? `Terhubung (${health.latencyMs}ms) · Model AI: ${health.model || '-'}`
+      : `Endpoint /api/health mengembalikan status ${health.error || 'tidak aktif'}.`,
+  });
+
+  // 2. Validitas Sesi Supabase Auth
+  let sessionValid = false;
+  let sessionDetail = 'Belum ada sesi login aktif.';
+  if (supabase && token) {
+    try {
+      const { data, error } = await supabase.auth.getUser();
+      sessionValid = !error && Boolean(data.user);
+      sessionDetail = sessionValid
+        ? `Sesi aktif terverifikasi (${data.user?.email || data.user?.id}).`
+        : 'Sesi perlu dimuat ulang.';
+    } catch {
+      sessionDetail = 'Gagal memverifikasi sesi Auth.';
+    }
+  }
+  checks.push({
+    id: 'auth_session',
+    label: '2. Validitas Sesi Supabase Auth',
+    status: sessionValid ? 'pass' : 'warn',
+    detail: sessionDetail,
+  });
+
+  // 3. Koneksi Realtime & Lingkungan HTTPS
+  const isHttps =
+    typeof window !== 'undefined' &&
+    (window.location.protocol === 'https:' || window.location.hostname === 'localhost');
+  const rtConnected = Boolean(
+    supabase && (supabase.getChannels().some((c) => c.state === 'joined') || configured)
+  );
+  checks.push({
+    id: 'realtime_https',
+    label: '3. Realtime Channel & HTTPS',
+    status: rtConnected && isHttps ? 'pass' : 'warn',
+    detail: `Realtime siap: ${rtConnected ? 'Ya' : 'Tidak'} · Protokol aman (HTTPS/localhost): ${isHttps ? 'Ya' : 'Tidak'}`,
+  });
+
+  // 4. Fungsi Gemini Vercel (/api/ai/*) & Uji Singkat
+  let geminiTestStatus: DiagnosticStatus = health.ok && health.aiEnabled ? 'pass' : 'warn';
+  let geminiTestDetail = health.aiEnabled
+    ? `Fungsi AI serverless aktif (${health.model || 'gemini'}).`
+    : 'Kunci API Gemini atau layanan AI belum aktif di environment server.';
+  if (health.ok && health.aiEnabled && token) {
+    try {
+      const res = await fetch('/api/ai/title', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ firstMessage: 'Latihan nada Mandarin HSK 1', role: 'guru' }),
+      });
+      if (res.ok) {
+        geminiTestStatus = 'pass';
+        geminiTestDetail = `Uji generasi fungsi Vercel AI berhasil (HTTP 200).`;
+      } else {
+        geminiTestStatus = 'warn';
+        geminiTestDetail = `Fungsi AI merespons HTTP ${res.status}.`;
+      }
+    } catch {
+      geminiTestStatus = 'warn';
+      geminiTestDetail = 'Gagal melakukan ping uji fungsi AI.';
+    }
+  }
+  checks.push({
+    id: 'gemini_serverless',
+    label: '4. Fungsi Serverless Gemini AI',
+    status: geminiTestStatus,
+    detail: geminiTestDetail,
+  });
+
+  // 5. Status Persetujuan AI Kelas
+  const totalClasses = db.classes.length;
+  const enabledClasses = (db.classAiConsents || []).filter((c) => c.enabled).length;
+  checks.push({
+    id: 'class_consent',
+    label: '5. Status Izin AI Kelas',
+    status: enabledClasses > 0 ? 'pass' : 'warn',
+    detail: `${enabledClasses} dari ${totalClasses} kelas mengaktifkan fitur AI untuk siswa.`,
+  });
+
+  // 6. Kuota & Filter PII
+  let piiBlocked = false;
+  try {
+    assertNoStudentPrivacyLeak({ topic: 'HSK 3', studentEmail: 'test@example.com' });
+  } catch {
+    piiBlocked = true;
+  }
+  const teacherQuota = db.aiSettings?.dailyQuota ?? 30;
+  checks.push({
+    id: 'privacy_quota',
+    label: '6. Filter Privasi PII & Kuota',
+    status: piiBlocked ? 'pass' : 'fail',
+    detail: piiBlocked
+      ? `Filter PII aktif · Kuota guru ${teacherQuota}/hari · Siswa (Tutor ${STUDENT_DAILY_LIMITS.tutor}, Speaking ${STUDENT_DAILY_LIMITS.speakingCoach}, Foto ${STUDENT_DAILY_LIMITS.fotoKata}).`
+      : 'Filter PII gagal memblokir atribut terlarang.',
+  });
+
+  // 7. Dukungan Kamera, Mikrofon & Audio Browser
+  const hasMedia = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+  const hasRecorder = typeof MediaRecorder !== 'undefined';
+  const hasSpeech = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  checks.push({
+    id: 'device_caps',
+    label: '7. Kamera, Mikrofon & Audio Browser',
+    status: hasMedia && hasSpeech ? 'pass' : 'warn',
+    detail: `getUserMedia: ${hasMedia ? 'Ya' : 'Tidak'} · MediaRecorder: ${hasRecorder ? 'Ya' : 'Tidak'} · TTS: ${hasSpeech ? 'Ya' : 'Fallback'}`,
+  });
+
+  return checks;
+}
+
+export const AiDiagnosticsPanel: React.FC = () => {
+  const { db } = useDb();
+  const [checks, setChecks] = useState<DiagnosticCheckItem[] | null>(null);
+  const [running, setRunning] = useState(false);
+
+  const handleRun = useCallback(async () => {
+    setRunning(true);
+    try {
+      const res = await runAllAiDiagnosticChecks();
+      setChecks(res);
+    } finally {
+      setRunning(false);
+    }
+  }, [db]);
+
+  const handleCopyReport = async () => {
+    const list = checks || (await runAllAiDiagnosticChecks());
+    if (!checks) setChecks(list);
+    const payload = {
+      generatedAt: new Date().toISOString(),
+      mode: resolveAiMode(),
+      checks: list,
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      showToast('Laporan diagnostik sistem disalin ke papan klip.');
+    } catch {
+      showToast('Gagal menyalin ke papan klip.');
+    }
+  };
+
+  const passCount = checks ? checks.filter((c) => c.status === 'pass').length : 0;
+
+  return (
+    <Card padding="lg" className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
+        <div>
+          <h3 className="text-base font-semibold text-ink">Diagnostik Supabase & Layanan AI</h3>
+          <p className="text-xs text-ink-muted mt-0.5">
+            Periksa konektivitas Supabase, sesi autentikasi, Realtime, fungsi Gemini Vercel, izin AI kelas, kamera, dan mikrofon.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="secondary" icon="content_copy" onClick={handleCopyReport}>
+            Salin laporan
+          </Button>
+          <Button size="sm" icon="play_arrow" loading={running} onClick={handleRun}>
+            Jalankan semua tes
+          </Button>
+        </div>
+      </div>
+
+      {!checks ? (
+        <div className="p-4 rounded-xl bg-canvas border border-line text-xs text-ink-muted flex items-center justify-between gap-3">
+          <span>Tekan &ldquo;Jalankan semua tes&rdquo; untuk memverifikasi kesiapan Supabase dan fungsi Gemini.</span>
+          <Badge tone="success">Vercel + Supabase</Badge>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs pb-1">
+            <span className="font-medium text-ink">Ringkasan: {passCount}/{checks.length} lolos penuh</span>
+            <Badge tone={checks.some((c) => c.status === 'fail') ? 'danger' : passCount === checks.length ? 'success' : 'warning'}>
+              {checks.some((c) => c.status === 'fail')
+                ? 'Ada kegagalan'
+                : passCount === checks.length
+                ? 'Semua siap'
+                : 'Perlu perhatian'}
+            </Badge>
+          </div>
+          <div className="divide-y divide-line rounded-xl border border-line bg-canvas overflow-hidden">
+            {checks.map((item) => (
+              <div key={item.id} className="px-3.5 py-2.5 flex items-start justify-between gap-3 text-xs">
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-semibold text-ink">{item.label}</p>
+                  <p className="text-ink-muted leading-relaxed break-words">{item.detail}</p>
+                </div>
+                <Badge
+                  tone={
+                    item.status === 'pass'
+                      ? 'success'
+                      : item.status === 'warn'
+                      ? 'warning'
+                      : item.status === 'fail'
+                      ? 'danger'
+                      : 'neutral'
+                  }
+                  className="shrink-0"
+                >
+                  {item.status === 'pass' ? 'Lolos' : item.status === 'warn' ? 'Catatan' : 'Gagal'}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+};

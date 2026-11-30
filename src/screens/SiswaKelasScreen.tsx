@@ -1,0 +1,246 @@
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  useDb,
+  isVisibleTo,
+  isAgendaVisibleToStudent,
+  getStudentAttendanceStats,
+} from '../store/db';
+import { useAuth } from '../context/AuthContext';
+import { formatPostedAt, todayStr } from '../lib/date';
+import { Badge, Button, Card, EmptyState, IconButton, Section, SnapRow, Stat } from '../components/ui';
+import { XiaoBaoFab } from '../components/ai/XiaoBaoFab';
+import { JoinClassSheet } from '../components/kelas/JoinClassSheet';
+
+export const SiswaKelasScreen: React.FC = () => {
+  const { user } = useAuth();
+  const db = useDb((state) => state);
+  const { classes, students, agendas, announcements, attempts, settings } = db;
+  const navigate = useNavigate();
+  const [joinOpen, setJoinOpen] = useState(false);
+
+  const studentEmail = user?.email || '';
+  const currentStudent = students.find(
+    (s) => (user?.studentId && s.id === user.studentId) || s.email.toLowerCase() === studentEmail.toLowerCase()
+  );
+
+  const enrolledClasses = classes.filter(
+    (c) => currentStudent && c.studentIds.includes(currentStudent.id) && c.status === 'aktif'
+  );
+
+  const today = todayStr();
+  const upcomingAgendas = agendas
+    .filter((a) => !a.cancelled && a.date >= today && isAgendaVisibleToStudent(a, currentStudent, db))
+    .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+
+  const nextLiveSession = upcomingAgendas[0];
+
+  const studentAnnouncements = announcements.filter(
+    (a) => a.status === 'sent' && isVisibleTo(a.target, currentStudent, db)
+  );
+
+  const myAttempts = attempts.filter(
+    (a) => currentStudent && a.studentId === currentStudent.id && a.status === 'dinilai'
+  );
+  const averageScore =
+    myAttempts.length > 0
+      ? Math.round(myAttempts.reduce((acc, a) => acc + a.percentage, 0) / myAttempts.length)
+      : 0;
+
+  const attendanceStats = currentStudent ? getStudentAttendanceStats(currentStudent.id, db) : null;
+  const attendancePct = attendanceStats?.percentage ?? 100;
+  const minAttd = settings?.minAttendancePercent ?? 75;
+  const isAttendanceHealthy = attendancePct >= minAttd;
+
+  return (
+    <div className="space-y-5 max-w-6xl mx-auto pb-8">
+      <Card padding="lg" className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1 min-w-0">
+          <Badge tone="neutral">Semester Ganjil 2026/2027</Badge>
+          <h1 className="text-[20px] lg:text-[22px] font-semibold text-ink pt-1">
+            Kelas &amp; Perkuliahan Saya
+          </h1>
+          <p className="text-sm text-ink-muted">
+            {currentStudent?.hskLevel ? `${currentStudent.hskLevel} · ` : ''}Rata-rata nilai {averageScore}%
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Button variant="secondary" icon="group_add" onClick={() => setJoinOpen(true)}>
+            Gabung Kelas
+          </Button>
+          <Button variant="secondary" icon="menu_book" onClick={() => navigate('/siswa/materi')}>
+            Pustaka Materi
+          </Button>
+          <Button icon="assignment" onClick={() => navigate('/siswa/latihan')}>
+            Latihan &amp; Kuis
+          </Button>
+        </div>
+      </Card>
+
+      {nextLiveSession && (
+        <Card tone="soft" padding="md" className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="primary" dot>
+                Sesi Berikutnya
+              </Badge>
+              <span className="text-xs text-ink-muted tabular-nums">
+                {nextLiveSession.date} · {nextLiveSession.start} – {nextLiveSession.end} WIB
+              </span>
+            </div>
+            <h2 className="text-base font-semibold text-ink">{nextLiveSession.title}</h2>
+            <p className="text-xs text-ink-muted">
+              Pengajar: {nextLiveSession.createdBy || db.teacherProfile?.name || 'Pengajar'} · {nextLiveSession.topic}
+            </p>
+          </div>
+
+          <Button
+            icon="video_camera_front"
+            onClick={() => navigate(`/siswa/ruang/${nextLiveSession.id}`)}
+          >
+            Masuk Ruang Kelas
+          </Button>
+        </Card>
+      )}
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Stat label="Level HSK" value={currentStudent?.hskLevel || 'Belum Diuji'} hint="Standard V3.0" accent="primary" />
+        <Stat label="Rata-rata Nilai" value={`${averageScore}/100`} hint={`Dari ${myAttempts.length} kuis`} />
+        <Stat label="Kelas Terdaftar" value={enrolledClasses.length} hint="Kelas aktif" />
+        <Stat
+          label="Kehadiran"
+          value={`${attendancePct}%`}
+          hint={isAttendanceHealthy ? `Memenuhi syarat (${minAttd}%)` : `Di bawah min. ${minAttd}%`}
+          accent={isAttendanceHealthy ? 'success' : 'warning'}
+        />
+      </div>
+
+      {studentAnnouncements.length > 0 && (
+        <Section title="Pengumuman Pengajar">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {studentAnnouncements.slice(0, 2).map((ann) => (
+              <Card key={ann.id} padding="md" className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-ink-muted">
+                  <Badge tone="primary">{ann.category}</Badge>
+                  <span>{formatPostedAt(ann.createdAt || ann.sendAt)}</span>
+                </div>
+                <h3 className="text-sm font-semibold text-ink">{ann.title}</h3>
+                <p className="text-xs text-ink-muted line-clamp-2 leading-relaxed">{ann.body}</p>
+              </Card>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      <Section
+        title={`Daftar Kelas (${enrolledClasses.length})`}
+        action={
+          <button
+            type="button"
+            onClick={() => navigate('/siswa/jadwal')}
+            className="text-xs font-medium text-primary hover:underline cursor-pointer"
+          >
+            Lihat Jadwal &rarr;
+          </button>
+        }
+      >
+        {enrolledClasses.length === 0 ? (
+          <EmptyState
+            icon="school"
+            title="Kamu belum terdaftar di kelas mana pun"
+            description="Hubungi pengajar atau masukkan kode kelas untuk bergabung ke kelas binaan HSK."
+            action={
+              <Button icon="group_add" onClick={() => setJoinOpen(true)}>
+                Gabung Kelas dengan Kode
+              </Button>
+            }
+          />
+        ) : (
+          <SnapRow
+            ariaLabel="Daftar Kelas Saya"
+            desktopGridClassName="sm:grid sm:grid-cols-2 xl:grid-cols-3 sm:gap-4 sm:overflow-visible sm:mx-0 sm:px-0"
+          >
+            {enrolledClasses.map((cls) => {
+              const nowHHmm = new Date().toTimeString().slice(0, 5);
+              const isLiveNow = agendas.some(
+                (a) =>
+                  !a.cancelled &&
+                  a.type === 'live' &&
+                  a.date === today &&
+                  a.classIds.includes(cls.id) &&
+                  nowHHmm >= a.start &&
+                  nowHHmm <= a.end
+              );
+              const pctDone = cls.progress?.done || 0;
+              const pctTotal = cls.progress?.total || 12;
+              return (
+                <Card
+                  key={cls.id}
+                  padding="md"
+                  className="w-[88vw] max-w-[340px] shrink-0 snap-start sm:w-auto sm:max-w-none flex flex-col justify-between space-y-4 min-w-0 overflow-hidden"
+                >
+                  <div className="space-y-2.5 min-w-0">
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0 flex-1">
+                        <span className="text-xs font-medium text-primary block truncate">
+                          {cls.code} · {cls.level}
+                        </span>
+                        <h3 className="text-base font-semibold text-ink mt-0.5 truncate">{cls.name}</h3>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {isLiveNow && (
+                          <Badge tone="primary" dot>
+                            Live sekarang
+                          </Badge>
+                        )}
+                        <Badge tone="success">Aktif</Badge>
+                      </div>
+                    </div>
+
+                    <div className="text-xs text-ink-muted space-y-1 pt-2 border-t border-line min-w-0">
+                      <p className="truncate">
+                        Pengajar: <span className="text-ink font-medium">{db.teacherProfile?.name || 'Pengajar'}</span>
+                      </p>
+                      <p className="truncate">
+                        Jadwal: <span className="text-ink">{cls.scheduleText}</span>
+                      </p>
+                      <p className="truncate">
+                        Progress:{' '}
+                        <span className="text-ink font-medium tabular-nums">
+                          {pctDone} dari {pctTotal} Pertemuan
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-2 border-t border-line min-w-0">
+                    <Button
+                      fullWidth
+                      className="min-w-0 flex-1"
+                      onClick={() => navigate(`/siswa/ruang/live-${cls.id}`)}
+                    >
+                      Lihat Kelas
+                    </Button>
+                    {(isLiveNow || cls.meetingLink) && (
+                      <IconButton
+                        icon="videocam"
+                        label={`Masuk ruang ${cls.name}`}
+                        variant={isLiveNow ? 'primary' : 'surface'}
+                        className="min-w-[44px] min-h-[44px] shrink-0"
+                        onClick={() => navigate(`/siswa/ruang/live-${cls.id}`)}
+                      />
+                    )}
+                  </div>
+                </Card>
+              );
+            })}
+          </SnapRow>
+        )}
+      </Section>
+
+      <XiaoBaoFab />
+      <JoinClassSheet isOpen={joinOpen} onClose={() => setJoinOpen(false)} />
+    </div>
+  );
+};
