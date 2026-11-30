@@ -10,18 +10,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
   const env = getServerEnv();
   let supabaseReachable = false;
+  let supabaseError: string | null = null;
 
   try {
     const client = getServiceClient();
     const { error } = await client.from('profiles').select('id', { head: true, count: 'exact' });
     supabaseReachable = !error;
-  } catch {
+    supabaseError = error ? error.message : null;
+  } catch (err) {
     supabaseReachable = false;
+    supabaseError = err instanceof Error ? err.message : 'Unknown Supabase error';
   }
 
   sendJson(res, 200, {
     ok: supabaseReachable,
     supabaseReachable,
+    ...(supabaseError ? { supabaseError } : {}),
     aiEnabled: Boolean(env.aiEnabled && env.geminiApiKey),
     teacherInviteConfigured: Boolean(env.teacherInviteCode),
     model: env.geminiModel,

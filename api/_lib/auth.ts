@@ -46,7 +46,9 @@ export async function requireAuthUser(
       .maybeSingle();
 
     if (profErr) {
-      sendJson(res, 500, { code: 'model_error', error: 'Gagal membaca profil autentikasi.', message: 'Gagal membaca profil autentikasi.' });
+      const detail = profErr.message || profErr.code || 'unknown error';
+      const msg = `Gagal membaca profil autentikasi: ${detail}`;
+      sendJson(res, 500, { code: 'model_error', error: msg, message: msg });
       return null;
     }
 

@@ -62,6 +62,25 @@ export function getServiceClient(): SupabaseClient {
   if (!env.supabaseUrl || !env.supabaseServiceRoleKey) {
     throw new Error('SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY belum dikonfigurasi pada server.');
   }
+  if (env.supabaseServiceRoleKey.startsWith('sb_publishable_')) {
+    throw new Error(
+      'SUPABASE_SERVICE_ROLE_KEY keliru diisi dengan Publishable/Anon key. Gunakan Secret / service_role key dari Supabase.'
+    );
+  }
+  if (env.supabaseServiceRoleKey.split('.').length === 3) {
+    try {
+      const payload = JSON.parse(
+        Buffer.from(env.supabaseServiceRoleKey.split('.')[1], 'base64url').toString('utf8')
+      ) as { role?: string };
+      if (payload.role === 'anon') {
+        throw new Error(
+          'SUPABASE_SERVICE_ROLE_KEY keliru diisi dengan Anon key. Gunakan service_role / Secret key dari Supabase.'
+        );
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('SUPABASE_SERVICE_ROLE_KEY')) throw err;
+    }
+  }
   const sig = `${env.supabaseUrl}::${env.supabaseServiceRoleKey.slice(0, 8)}`;
   if (!cachedServiceClient || cachedKeySignature !== sig) {
     cachedServiceClient = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
