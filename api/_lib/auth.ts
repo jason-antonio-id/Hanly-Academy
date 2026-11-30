@@ -27,7 +27,7 @@ export async function requireAuthUser(
   const header = req.headers.authorization || '';
   const match = /^Bearer\s+(.+)$/i.exec(header);
   if (!match?.[1]) {
-    sendJson(res, 401, { code: 'unapproved_mode', message: 'Token autentikasi diperlukan.' });
+    sendJson(res, 401, { code: 'unapproved_mode', error: 'Token autentikasi diperlukan.', message: 'Token autentikasi diperlukan.' });
     return null;
   }
 
@@ -35,7 +35,7 @@ export async function requireAuthUser(
     const client = getServiceClient();
     const { data: userRes, error: authErr } = await client.auth.getUser(match[1].trim());
     if (authErr || !userRes.user) {
-      sendJson(res, 401, { code: 'unapproved_mode', message: 'Sesi tidak valid atau telah berakhir.' });
+      sendJson(res, 401, { code: 'unapproved_mode', error: 'Sesi tidak valid atau telah berakhir.', message: 'Sesi tidak valid atau telah berakhir.' });
       return null;
     }
 
@@ -46,7 +46,7 @@ export async function requireAuthUser(
       .maybeSingle();
 
     if (profErr) {
-      sendJson(res, 500, { code: 'model_error', message: 'Gagal membaca profil autentikasi.' });
+      sendJson(res, 500, { code: 'model_error', error: 'Gagal membaca profil autentikasi.', message: 'Gagal membaca profil autentikasi.' });
       return null;
     }
 
@@ -56,8 +56,9 @@ export async function requireAuthUser(
       role: profile?.role === 'guru' ? 'guru' : 'siswa',
       fullName: profile?.full_name || '',
     };
-  } catch {
-    sendJson(res, 500, { code: 'model_error', message: 'Gagal memverifikasi sesi server.' });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Gagal memverifikasi sesi server.';
+    sendJson(res, 500, { code: 'model_error', error: msg, message: msg });
     return null;
   }
 }

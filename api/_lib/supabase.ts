@@ -35,7 +35,7 @@ export function getServerEnv(): ServerEnv {
     aiDailyPerTeacher: Math.max(1, Number(process.env.AI_DAILY_PER_TEACHER || 60)),
     aiDailyPerStudent: Math.max(1, Number(process.env.AI_DAILY_PER_STUDENT || 40)),
     aiDailyPerClass: Math.max(1, Number(process.env.AI_DAILY_PER_CLASS || 250)),
-    teacherInviteCode: (process.env.TEACHER_INVITE_CODE || process.env.VITE_TEACHER_INVITE_CODE || '').trim(),
+    teacherInviteCode: (process.env.TEACHER_INVITE_CODE || '').trim(),
     cronSecret: (process.env.CRON_SECRET || '').trim(),
     resendApiKey: (process.env.RESEND_API_KEY || '').trim(),
     contactEmail: (process.env.VITE_CONTACT_EMAIL || 'antoniojason212@gmail.com').trim(),

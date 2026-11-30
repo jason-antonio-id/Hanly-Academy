@@ -141,7 +141,7 @@ describe('Release Cleanup, Auth UI, Waitlist & Settings Compliance', () => {
     expect(screen.queryByRole('link', { name: /Telepon|Panggil/i })).toBeNull();
   });
 
-  it('SignupScreen omits removed Target Belajar chips and renders required signup controls', () => {
+  it('SignupScreen omits removed Target Belajar chips and renders colored Google icon', () => {
     const { container } = render(
       <MemoryRouter>
         <SignupScreen />
@@ -149,12 +149,16 @@ describe('Release Cleanup, Auth UI, Waitlist & Settings Compliance', () => {
     );
     const text = container.textContent || '';
     expect(text).toMatch(/Daftar dengan Google/i);
+    expect(container.querySelector('path[fill="#4285F4"]')).not.toBeNull();
+    expect(container.querySelector('path[fill="#34A853"]')).not.toBeNull();
+    expect(container.querySelector('path[fill="#FBBC05"]')).not.toBeNull();
+    expect(container.querySelector('path[fill="#EA4335"]')).not.toBeNull();
     expect(text).not.toMatch(/Target Belajar Mandarin/i);
     expect(text).not.toMatch(/Target Belajar Utama/i);
     expect(text).not.toMatch(/Target Level HSK/i);
   });
 
-  it('LoginScreen renders Google login and reset password without fabricated hero stats or testimonials', () => {
+  it('LoginScreen renders colored Google login and reset password without fabricated hero stats or testimonials', () => {
     const { container } = render(
       <MemoryRouter>
         <LoginScreen />
@@ -162,6 +166,10 @@ describe('Release Cleanup, Auth UI, Waitlist & Settings Compliance', () => {
     );
     const text = container.textContent || '';
     expect(text).toMatch(/Masuk dengan Google/i);
+    expect(container.querySelector('path[fill="#4285F4"]')).not.toBeNull();
+    expect(container.querySelector('path[fill="#34A853"]')).not.toBeNull();
+    expect(container.querySelector('path[fill="#FBBC05"]')).not.toBeNull();
+    expect(container.querySelector('path[fill="#EA4335"]')).not.toBeNull();
     expect(text).toMatch(/Lupa kata sandi/i);
     expect(text).not.toMatch(/500\+ Mahasiswa/i);
     expect(text).not.toMatch(/98% Lulus/i);

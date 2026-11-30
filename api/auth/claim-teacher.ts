@@ -63,7 +63,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     .eq('id', user.id);
 
   if (error) {
-    sendJson(res, 500, { ok: false, error: 'Gagal memperbarui peran akun menjadi pengajar.' });
+    sendJson(res, 500, {
+      ok: false,
+      error: `Gagal memperbarui peran akun menjadi pengajar: ${error.message}`,
+    });
     return;
   }
 

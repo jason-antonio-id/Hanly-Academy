@@ -6,6 +6,7 @@ import { AuthShell } from '../components/AuthShell';
 import { SupabaseConfigErrorScreen } from '../components/SystemScreens';
 import { Button, FormField, Input } from '../components/ui';
 import { showToast } from '../utils/toast';
+import { GoogleIcon } from '../config/socialIcons';
 
 export const DaftarPengajarScreen: React.FC = () => {
   const {
@@ -88,9 +89,9 @@ export const DaftarPengajarScreen: React.FC = () => {
         },
         body: JSON.stringify({ inviteCode: inviteCode.trim() }),
       });
-      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; message?: string };
       if (!res.ok || !payload.ok) {
-        throw new Error(payload.error || 'Kode undangan pengajar tidak valid.');
+        throw new Error(payload.error || payload.message || 'Kode undangan pengajar tidak valid.');
       }
 
       const updated = await refreshProfile();
@@ -222,7 +223,8 @@ export const DaftarPengajarScreen: React.FC = () => {
             fullWidth
             onClick={() => void signInWithGoogle('/daftar-pengajar')}
           >
-            Lanjutkan dengan Google
+            <GoogleIcon />
+            <span>Lanjutkan dengan Google</span>
           </Button>
 
           <form onSubmit={handleAuthSubmit} className="space-y-3.5">

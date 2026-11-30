@@ -6,6 +6,7 @@ import { showToast } from '../utils/toast';
 import { AuthShell } from '../components/AuthShell';
 import { SupabaseConfigErrorScreen } from '../components/SystemScreens';
 import { Sheet, Button, FormField, Input } from '../components/ui';
+import { GoogleIcon } from '../config/socialIcons';
 
 interface LocationFromState {
   from?: {
@@ -13,15 +14,6 @@ interface LocationFromState {
     search?: string;
   };
 }
-
-const GoogleIcon: React.FC = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-    <path
-      fill="currentColor"
-      d="M21.8 10.23h-.8V10H12v4h5.65c-.82 2.33-3.04 4-5.65 4a6 6 0 1 1 0-12c1.53 0 2.93.58 4 1.52l2.83-2.83A9.96 9.96 0 0 0 12 2C6.48 2 2 6.48 2 12s4.48 10 10 10c5.52 0 10-4.48 10-10 0-.67-.07-1.32-.2-1.77Z"
-    />
-  </svg>
-);
 
 export const LoginScreen: React.FC = () => {
   const {
