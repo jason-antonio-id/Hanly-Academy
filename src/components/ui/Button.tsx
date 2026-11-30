@@ -48,7 +48,7 @@ export const Button: React.FC<ButtonProps> = ({
           {loading ? 'progress_activity' : icon}
         </span>
       )}
-      {children && <span>{children}</span>}
+      {children && <span className="inline-flex items-center justify-center gap-2">{children}</span>}
     </button>
   );
 };

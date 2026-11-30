@@ -89,9 +89,17 @@ export const DaftarPengajarScreen: React.FC = () => {
         },
         body: JSON.stringify({ inviteCode: inviteCode.trim() }),
       });
-      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; message?: string };
+      const rawText = await res.text();
+      let payload: { ok?: boolean; error?: string; message?: string } = {};
+      try {
+        payload = rawText ? (JSON.parse(rawText) as typeof payload) : {};
+      } catch {
+        throw new Error(
+          `Endpoint /api/auth/claim-teacher tidak merespons JSON (HTTP ${res.status}). Pastikan server /api/ berjalan dan sudah di-redeploy.`
+        );
+      }
       if (!res.ok || !payload.ok) {
-        throw new Error(payload.error || payload.message || 'Kode undangan pengajar tidak valid.');
+        throw new Error(payload.error || payload.message || `Aktivasi gagal (HTTP ${res.status}).`);
       }
 
       const updated = await refreshProfile();
@@ -217,15 +225,15 @@ export const DaftarPengajarScreen: React.FC = () => {
             </button>
           </div>
 
-          <Button
+          <button
             type="button"
-            variant="secondary"
-            fullWidth
+            disabled={submitting}
             onClick={() => void signInWithGoogle('/daftar-pengajar')}
+            className="w-full min-h-[48px] px-4 rounded-lg bg-surface border border-line hover:border-line-strong text-ink font-medium text-sm flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
           >
             <GoogleIcon />
             <span>Lanjutkan dengan Google</span>
-          </Button>
+          </button>
 
           <form onSubmit={handleAuthSubmit} className="space-y-3.5">
             {errorMsg && (

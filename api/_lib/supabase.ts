@@ -19,15 +19,27 @@ export interface ServerEnv {
   contactEmail: string;
 }
 
+function cleanEnv(value: string | undefined): string {
+  const trimmed = (value || '').trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 export function getServerEnv(): ServerEnv {
-  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
-  const supabaseServiceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const supabaseUrl = cleanEnv(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL);
+  const supabaseServiceRoleKey = cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY);
   return {
     supabaseUrl,
     supabaseServiceRoleKey,
-    geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
-    geminiModel: (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim(),
-    geminiModelLite: (process.env.GEMINI_MODEL_LITE || 'gemini-3.1-flash-lite').trim(),
+    geminiApiKey: cleanEnv(process.env.GEMINI_API_KEY),
+    geminiModel: cleanEnv(process.env.GEMINI_MODEL) || 'gemini-4-hydrogen',
+    geminiModelLite: cleanEnv(process.env.GEMINI_MODEL_LITE) || 'gemini-3.1-flash-lite',
     aiEnabled: process.env.AI_ENABLED !== 'false',
     aiSpeechEnabled: process.env.AI_SPEECH_ENABLED !== 'false',
     aiTutorEnabled: process.env.AI_TUTOR_ENABLED !== 'false',
@@ -35,10 +47,10 @@ export function getServerEnv(): ServerEnv {
     aiDailyPerTeacher: Math.max(1, Number(process.env.AI_DAILY_PER_TEACHER || 60)),
     aiDailyPerStudent: Math.max(1, Number(process.env.AI_DAILY_PER_STUDENT || 40)),
     aiDailyPerClass: Math.max(1, Number(process.env.AI_DAILY_PER_CLASS || 250)),
-    teacherInviteCode: (process.env.TEACHER_INVITE_CODE || '').trim(),
-    cronSecret: (process.env.CRON_SECRET || '').trim(),
-    resendApiKey: (process.env.RESEND_API_KEY || '').trim(),
-    contactEmail: (process.env.VITE_CONTACT_EMAIL || 'antoniojason212@gmail.com').trim(),
+    teacherInviteCode: cleanEnv(process.env.TEACHER_INVITE_CODE),
+    cronSecret: cleanEnv(process.env.CRON_SECRET),
+    resendApiKey: cleanEnv(process.env.RESEND_API_KEY),
+    contactEmail: cleanEnv(process.env.VITE_CONTACT_EMAIL) || 'antoniojason212@gmail.com',
   };
 }
 

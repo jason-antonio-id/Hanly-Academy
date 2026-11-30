@@ -1,6 +1,6 @@
 import React from 'react';
 
-export const GoogleIcon: React.FC<{ className?: string }> = ({ className = 'shrink-0' }) => (
+export const GoogleIcon: React.FC<{ className?: string }> = ({ className = 'inline-block shrink-0' }) => (
   <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" className={className}>
     <path
       fill="#4285F4"

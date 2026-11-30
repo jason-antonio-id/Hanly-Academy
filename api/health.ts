@@ -23,6 +23,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     ok: supabaseReachable,
     supabaseReachable,
     aiEnabled: Boolean(env.aiEnabled && env.geminiApiKey),
+    teacherInviteConfigured: Boolean(env.teacherInviteCode),
     model: env.geminiModel,
     modelLite: env.geminiModelLite,
     timestamp: new Date().toISOString(),
