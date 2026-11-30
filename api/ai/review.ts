@@ -1,16 +1,16 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireAuthUser } from '../_lib/auth';
+import { requireAuthUser } from '../_lib/auth.js';
 import {
   checkAiKillSwitch,
   createGeminiClient,
   enforceAiQuotasAndRateLimits,
   enforcePrivacyPayload,
   generateJsonWithRetry,
-} from '../_lib/gemini';
-import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http';
-import { REVIEW_SYSTEM_PROMPT, SERVER_PROMPT_VERSION } from '../_lib/prompts';
-import { getServerEnv } from '../_lib/supabase';
-import { ReviewRequestSchema } from '../_lib/validation';
+} from '../_lib/gemini.js';
+import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http.js';
+import { REVIEW_SYSTEM_PROMPT, SERVER_PROMPT_VERSION } from '../_lib/prompts.js';
+import { getServerEnv } from '../_lib/supabase.js';
+import { ReviewRequestSchema } from '../_lib/validation.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   if (req.method !== 'POST') {

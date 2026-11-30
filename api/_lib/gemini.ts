@@ -1,10 +1,10 @@
 import { GoogleGenAI } from '@google/genai';
 import type { VercelResponse } from '@vercel/node';
-import type { VerifiedUser } from './auth';
-import { sendJson } from './http';
-import { consumeRateLimit } from './rateLimit';
-import { getServerEnv, getServiceClient } from './supabase';
-import { findForbiddenPrivacyKey } from './validation';
+import type { VerifiedUser } from './auth.js';
+import { sendJson } from './http.js';
+import { consumeRateLimit } from './rateLimit.js';
+import { getServerEnv, getServiceClient } from './supabase.js';
+import { findForbiddenPrivacyKey } from './validation.js';
 
 const AI_TIMEOUT_MS = 25_000;
 

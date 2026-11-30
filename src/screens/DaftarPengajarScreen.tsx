@@ -94,8 +94,9 @@ export const DaftarPengajarScreen: React.FC = () => {
       try {
         payload = rawText ? (JSON.parse(rawText) as typeof payload) : {};
       } catch {
+        const snippet = rawText.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
         throw new Error(
-          `Endpoint /api/auth/claim-teacher tidak merespons JSON (HTTP ${res.status}). Pastikan server /api/ berjalan dan sudah di-redeploy.`
+          `Endpoint /api/auth/claim-teacher tidak merespons JSON (HTTP ${res.status})${snippet ? `: ${snippet}` : '.'}`
         );
       }
       if (!res.ok || !payload.ok) {

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getServiceClient } from './supabase';
-import { sendJson } from './http';
+import { getServiceClient } from './supabase.js';
+import { sendJson } from './http.js';
 
 export interface VerifiedUser {
   id: string;

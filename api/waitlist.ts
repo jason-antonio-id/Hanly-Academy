@@ -1,9 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { hashClientIp, requireAuthUser } from './_lib/auth';
-import { getJsonBody, methodNotAllowed, sendJson } from './_lib/http';
-import { consumeRateLimit } from './_lib/rateLimit';
-import { getServerEnv, getServiceClient } from './_lib/supabase';
-import { WaitlistRequestSchema } from './_lib/validation';
+import { hashClientIp, requireAuthUser } from './_lib/auth.js';
+import { getJsonBody, methodNotAllowed, sendJson } from './_lib/http.js';
+import { consumeRateLimit } from './_lib/rateLimit.js';
+import { getServerEnv, getServiceClient } from './_lib/supabase.js';
+import { WaitlistRequestSchema } from './_lib/validation.js';
 
 async function sendOptionalResendEmails(params: {
   name: string;

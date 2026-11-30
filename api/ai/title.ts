@@ -1,10 +1,10 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireAuthUser } from '../_lib/auth';
-import { checkAiKillSwitch, createGeminiClient } from '../_lib/gemini';
-import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http';
-import { TITLE_SYSTEM_PROMPT } from '../_lib/prompts';
-import { getServerEnv } from '../_lib/supabase';
-import { ChatTitleRequestSchema } from '../_lib/validation';
+import { requireAuthUser } from '../_lib/auth.js';
+import { checkAiKillSwitch, createGeminiClient } from '../_lib/gemini.js';
+import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http.js';
+import { TITLE_SYSTEM_PROMPT } from '../_lib/prompts.js';
+import { getServerEnv } from '../_lib/supabase.js';
+import { ChatTitleRequestSchema } from '../_lib/validation.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   if (req.method !== 'POST') {

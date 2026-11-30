@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { methodNotAllowed, sendJson } from '../_lib/http';
-import { getServerEnv, getServiceClient } from '../_lib/supabase';
+import { methodNotAllowed, sendJson } from '../_lib/http.js';
+import { getServerEnv, getServiceClient } from '../_lib/supabase.js';
 
 function verifyCronBearer(req: VercelRequest, secret: string): boolean {
   if (!secret) return false;

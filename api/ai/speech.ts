@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireAuthUser } from '../_lib/auth';
+import { requireAuthUser } from '../_lib/auth.js';
 import {
   checkAiKillSwitch,
   checkStudentClassAccessAndConsent,
@@ -9,11 +9,11 @@ import {
   enforcePrivacyPayload,
   generateJsonWithRetry,
   logAiRunMetadata,
-} from '../_lib/gemini';
-import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http';
-import { SERVER_PROMPT_VERSION, SPEECH_SYSTEM_PROMPT } from '../_lib/prompts';
-import { getServerEnv } from '../_lib/supabase';
-import { SpeechRequestSchema } from '../_lib/validation';
+} from '../_lib/gemini.js';
+import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http.js';
+import { SERVER_PROMPT_VERSION, SPEECH_SYSTEM_PROMPT } from '../_lib/prompts.js';
+import { getServerEnv } from '../_lib/supabase.js';
+import { SpeechRequestSchema } from '../_lib/validation.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   if (req.method !== 'POST') {
