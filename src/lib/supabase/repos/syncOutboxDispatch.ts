@@ -59,6 +59,7 @@ import {
 } from './commsRepo';
 import { linkFilesToClasses } from './storageRepo';
 import { normalizeTargetSpec } from '../../../store/selectors';
+import { fanoutAgendaSyncEvent, fanoutClassSyncEvent } from './syncScheduleFanout';
 
 export async function dispatchOutboxItemToSupabase(
   item: OutboxMutationItem,
@@ -78,39 +79,7 @@ export async function dispatchOutboxItemToSupabase(
       } else if (user.role === 'guru') {
         const up = await upsertClassToSupabase(cls, uid);
         if (up) updatedAtByKey[`class:${cls.id}`] = up;
-        const teacherName = db.teacherProfile?.name || user.name || 'Pengajar';
-        if (item.eventHint === 'class_cancelled') {
-          const reason = (cls.cancelReason || '').trim();
-          await fanoutNotificationRpc({
-            type: 'kelas',
-            title: `Kelas Dibatalkan: ${cls.code}`,
-            body: reason
-              ? `Kelas ${cls.name} dibatalkan oleh ${teacherName}. Catatan pengajar: ${reason}`
-              : `Kelas ${cls.name} dibatalkan sementara oleh ${teacherName}.`,
-            bodyHtml: `<p>Kelas <strong>${cls.code} - ${cls.name}</strong> telah dibatalkan oleh ${teacherName}.</p>${
-              reason ? `<p><strong>Catatan pengajar:</strong> ${reason}</p>` : ''
-            }`,
-            meta: [
-              { label: 'Kelas', value: `${cls.code} (${cls.level})` },
-              ...(reason ? [{ label: 'Catatan Pengajar', value: reason }] : []),
-            ],
-            target: { mode: 'classes', classIds: [cls.id], studentIds: [] },
-            link: '/siswa/kelas',
-            relatedType: 'class',
-            relatedId: cls.id,
-          });
-        } else if (item.eventHint === 'class_restored') {
-          await fanoutNotificationRpc({
-            type: 'kelas',
-            title: `Kelas Diaktifkan Kembali: ${cls.code}`,
-            body: `Kelas ${cls.name} kembali berjalan sesuai jadwal bersama ${teacherName}.`,
-            meta: [{ label: 'Kelas', value: `${cls.code} (${cls.level})` }],
-            target: { mode: 'classes', classIds: [cls.id], studentIds: [] },
-            link: '/siswa/kelas',
-            relatedType: 'class',
-            relatedId: cls.id,
-          });
-        }
+        await fanoutClassSyncEvent(cls, item, user, db);
       }
       return;
     }
@@ -175,20 +144,7 @@ export async function dispatchOutboxItemToSupabase(
         labelForConflict: ag.title,
       });
       if (res.updatedAt) updatedAtByKey[`agenda:${ag.id}`] = res.updatedAt;
-      if (!item.baseUpdatedAt || ag.cancelled) {
-        await fanoutNotificationRpc({
-          type: 'agenda',
-          title: ag.cancelled ? `Agenda Dibatalkan: ${ag.title}` : `Agenda Baru: ${ag.title}`,
-          body: ag.cancelled
-            ? `Sesi pada ${ag.date} dibatalkan.${ag.cancelReason ? ` Alasan: ${ag.cancelReason}` : ''}`
-            : `Sesi dijadwalkan pada ${ag.date} pukul ${ag.start} - ${ag.end} WIB.`,
-          attachments: ag.attachments || [],
-          target,
-          link: '/siswa/jadwal',
-          relatedType: 'agenda',
-          relatedId: ag.id,
-        });
-      }
+      await fanoutAgendaSyncEvent(ag, target, item, user, db);
       return;
     }
     case 'announcement': {
@@ -494,7 +450,9 @@ export async function dispatchOutboxItemToSupabase(
     }
     case 'notification': {
       const notif = item.data as unknown as NotificationEntity;
-      const isRead = notif.readBy.includes(uid);
+      const isRead =
+        notif.readBy.includes(uid) ||
+        (user.email ? notif.readBy.includes(user.email) : false);
       await markNotificationReadInSupabase(notif.id, isRead);
       return;
     }

@@ -1,6 +1,12 @@
 import React from 'react';
 import { AgendaEntity, ClassEntity, FileAttachment } from '../../store/db';
-import { formatTimeRange, parseLocalDate, todayStr, WEEKDAY_SHORT_MONDAY_FIRST } from '../../lib/date';
+import {
+  formatTimeRange,
+  getWeekdayNameID,
+  parseLocalDate,
+  todayStr,
+  WEEKDAY_SHORT_MONDAY_FIRST,
+} from '../../lib/date';
 import { SCHEDULE_MONTH_NAMES, SCHEDULE_TYPE_CONFIG } from './scheduleConstants';
 import { Button, EmptyState, ScrollArea } from '../ui';
 
@@ -135,11 +141,13 @@ export const AgendaList: React.FC<AgendaListProps> = ({
                             </h4>
                           </div>
 
-                          <span
-                            className={`px-2.5 py-0.5 rounded-lg border text-xs font-medium shrink-0 ${typeMeta.color}`}
-                          >
-                            {typeMeta.label}
-                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`px-2.5 py-0.5 rounded-lg border text-xs font-medium ${typeMeta.color}`}
+                            >
+                              {typeMeta.label}
+                            </span>
+                          </div>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-xs text-ink-muted">
@@ -155,6 +163,16 @@ export const AgendaList: React.FC<AgendaListProps> = ({
                               schedule
                             </span>
                             <span className="tabular-nums">{formatTimeRange(agenda.start, agenda.end)}</span>
+                            {(agenda.recurrence?.frequency === 'weekly' ||
+                              agenda.recurrence?.frequency === 'daily' ||
+                              agenda.recurrenceSeriesId) && (
+                              <span className="text-primary font-medium">
+                                ·{' '}
+                                {agenda.recurrence?.frequency === 'weekly'
+                                  ? `Tiap ${getWeekdayNameID(agenda.date)}`
+                                  : 'Tiap hari'}
+                              </span>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-1.5 truncate">

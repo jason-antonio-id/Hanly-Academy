@@ -5,6 +5,7 @@ import {
   NotificationEntity,
   isNotificationVisibleTo,
 } from '../store/db';
+import { useAuth } from '../context/AuthContext';
 import { NotificationDetailModal } from './NotificationDetailModal';
 import { NotificationCenterModal } from './NotificationCenterModal';
 import { formatPostedAt } from '../lib/date';
@@ -34,27 +35,39 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
   const [activeDetailItem, setActiveDetailItem] = useState<NotificationEntity | null>(null);
   const [isCenterOpen, setIsCenterOpen] = useState(false);
 
+  const { user } = useAuth();
   const { db } = useDb();
   const allNotifications = db.notifications;
   const teacherProfile = db.teacherProfile;
+  const userId = user?.id || '';
+  const readKey = userId || userEmail;
   const currentStudent = db.students.find(
-    (s) => s.email.toLowerCase() === (userEmail || '').toLowerCase()
+    (s) =>
+      (userId && s.id === userId) ||
+      (user?.studentId && s.id === user.studentId) ||
+      (userEmail && s.email.toLowerCase() === userEmail.toLowerCase())
   );
+  const visibilityStudent =
+    currentStudent || (userRole === 'siswa' && userId ? { id: userId } : null);
 
   const userNotifications = allNotifications.filter((n) =>
-    isNotificationVisibleTo(n, userRole, currentStudent, db)
+    isNotificationVisibleTo(n, userRole, visibilityStudent, db)
   );
 
-  const unreadCount = userNotifications.filter((n) => !n.readBy.includes(userEmail)).length;
+  const isNotifRead = (n: NotificationEntity) =>
+    (userId ? n.readBy.includes(userId) : false) ||
+    (userEmail ? n.readBy.includes(userEmail) : false);
+
+  const unreadCount = userNotifications.filter((n) => !isNotifRead(n)).length;
 
   const handleItemClick = (item: NotificationEntity) => {
-    dbActions.markNotificationRead(item.id, userEmail);
+    dbActions.markNotificationRead(item.id, readKey);
     setIsOpen(false);
     setActiveDetailItem(item);
   };
 
   const handleMarkAllRead = () => {
-    dbActions.markAllNotificationsRead(userEmail);
+    dbActions.markAllNotificationsRead(readKey);
   };
 
   return (
@@ -106,7 +119,7 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
               </div>
             ) : (
               userNotifications.slice(0, 6).map((n) => {
-                const isUnread = !n.readBy.includes(userEmail);
+                const isUnread = !isNotifRead(n);
                 const icon = TYPE_ICONS[n.type] || 'notifications';
 
                 return (
@@ -190,6 +203,7 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
       <NotificationDetailModal
         notification={activeDetailItem}
         userEmail={userEmail}
+        userId={userId}
         onClose={() => setActiveDetailItem(null)}
       />
 
@@ -197,6 +211,7 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
         isOpen={isCenterOpen}
         notifications={userNotifications}
         userEmail={userEmail}
+        userId={userId}
         onClose={() => setIsCenterOpen(false)}
       />
     </div>

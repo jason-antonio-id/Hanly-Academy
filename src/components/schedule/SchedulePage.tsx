@@ -24,14 +24,15 @@ import {
   formatDateID,
 } from '../../lib/date';
 import { FilePreviewModal } from '../FilePreviewModal';
-import { Button, FormField, Sheet, Textarea } from '../ui';
 import { showToast } from '../../utils/toast';
 import { exportAgendasToICS } from './scheduleIcs';
+import { buildMiniCalendarDays } from './scheduleHelpers';
 import { ScheduleToolbar } from './ScheduleToolbar';
 import { AgendaList } from './AgendaList';
 import { MiniCalendar, MiniCalendarCell } from './MiniCalendar';
 import { AgendaDrawer } from './AgendaDrawer';
 import { AgendaFormModal } from './AgendaFormModal';
+import { CancelAgendaScope, CancelAgendaSheet } from './CancelAgendaSheet';
 import { MobileScheduleView } from './MobileScheduleView';
 import { useIsMobile } from '../../hooks/useIsMobile';
 
@@ -50,7 +51,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
     role === 'siswa' && user
       ? db.students.find(
           (s) =>
-            s.id === user.studentId ||
+            (user.id && s.id === user.id) ||
+            (user.studentId && s.id === user.studentId) ||
             s.email.toLowerCase() === user.email.toLowerCase()
         )
       : null;
@@ -74,7 +76,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
 
   const [agendaToCancel, setAgendaToCancel] = useState<AgendaEntity | null>(null);
   const [cancelAgendaReason, setCancelAgendaReason] = useState('');
-  const [cancelChoice] = useState<'occurrence' | 'series'>('occurrence');
+  const [cancelChoice, setCancelChoice] = useState<CancelAgendaScope>('occurrence');
 
   const listContainerRef = useRef<HTMLDivElement>(null);
   const dayRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -293,57 +295,10 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
     showToast('Jadwal bulan ini diunduh (.ics)');
   };
 
-  const miniCalendarDays: MiniCalendarCell[] = useMemo(() => {
-    const firstDay = new Date(year, month, 1);
-    const lastDay = new Date(year, month + 1, 0);
-
-    let startDayOfWeek = firstDay.getDay() - 1;
-    if (startDayOfWeek === -1) startDayOfWeek = 6;
-
-    const days: MiniCalendarCell[] = [];
-
-    const prevMonthLastDate = new Date(year, month, 0).getDate();
-    for (let i = startDayOfWeek - 1; i >= 0; i--) {
-      const d = new Date(year, month - 1, prevMonthLastDate - i);
-      days.push({
-        dateStr: toLocalDateStr(d),
-        dayNum: prevMonthLastDate - i,
-        isCurrentMonth: false,
-        hasLive: false,
-        hasOther: false,
-      });
-    }
-
-    for (let day = 1; day <= lastDay.getDate(); day++) {
-      const d = new Date(year, month, day);
-      const dStr = toLocalDateStr(d);
-      const dayAgendas = monthAgendasByDate[dStr] || [];
-      const hasLive = dayAgendas.some((a) => a.type === 'live');
-      const hasOther = !hasLive && dayAgendas.length > 0;
-
-      days.push({
-        dateStr: dStr,
-        dayNum: day,
-        isCurrentMonth: true,
-        hasLive,
-        hasOther,
-      });
-    }
-
-    const remaining = (7 - (days.length % 7)) % 7;
-    for (let day = 1; day <= remaining; day++) {
-      const d = new Date(year, month + 1, day);
-      days.push({
-        dateStr: toLocalDateStr(d),
-        dayNum: day,
-        isCurrentMonth: false,
-        hasLive: false,
-        hasOther: false,
-      });
-    }
-
-    return days;
-  }, [year, month, monthAgendasByDate]);
+  const miniCalendarDays: MiniCalendarCell[] = useMemo(
+    () => buildMiniCalendarDays(year, month, monthAgendasByDate),
+    [year, month, monthAgendasByDate]
+  );
 
   const handleOpenAddAgenda = () => {
     setEditingAgenda({
@@ -359,15 +314,23 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
       target: { mode: 'all', classIds: [], studentIds: [] },
       classIds: [],
       participantIds: [],
+      recurrence: { frequency: 'once' },
     });
     setIsEditModalOpen(true);
   };
 
   const handleOpenEditAgenda = (agenda: AgendaEntity) => {
-    const inferredTarget: TargetSpec = agenda.target
-      ? normalizeTargetSpec(agenda.target)
-      : normalizeTargetSpec(undefined, agenda.classIds, agenda.participantIds);
-    setEditingAgenda({ ...agenda, target: inferredTarget });
+    const sourceAgenda = agenda.recurrenceSeriesId
+      ? db.agendas.find((a) => a.id === agenda.recurrenceSeriesId) || agenda
+      : agenda;
+    const inferredTarget: TargetSpec = sourceAgenda.target
+      ? normalizeTargetSpec(sourceAgenda.target)
+      : normalizeTargetSpec(undefined, sourceAgenda.classIds, sourceAgenda.participantIds);
+    setEditingAgenda({
+      ...sourceAgenda,
+      target: inferredTarget,
+      recurrence: sourceAgenda.recurrence || { frequency: 'once' },
+    });
     setIsEditModalOpen(true);
     setActiveDrawerAgenda(null);
   };
@@ -399,6 +362,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
       classIds: normalizedTarget.classIds,
       participantIds: normalizedTarget.studentIds,
       target: normalizedTarget,
+      recurrence: editingAgenda.recurrence || { frequency: 'once' },
       createdBy: db.teacherProfile?.name || user?.name || 'Pengajar',
     };
 
@@ -413,13 +377,37 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
     if (!agendaToCancel) return;
     if (cancelChoice === 'occurrence') {
       dbActions.cancelAgenda(agendaToCancel, cancelAgendaReason);
-      showToast(`Sesi tanggal ${agendaToCancel.date} dibatalkan dan notifikasi dikirim ke siswa.`);
+      showToast(`Sesi tanggal ${formatDateID(agendaToCancel.date)} dibatalkan dan notifikasi dikirim ke siswa.`);
+    } else if (cancelChoice === 'weekday') {
+      const weekdayNum = parseLocalDate(agendaToCancel.date).getDay();
+      if (agendaToCancel.id.startsWith('rec-') && agendaToCancel.classIds[0]) {
+        dbActions.cancelClassWeekday(
+          agendaToCancel.classIds[0],
+          weekdayNum,
+          agendaToCancel.date,
+          cancelAgendaReason
+        );
+      } else {
+        const seriesId = agendaToCancel.recurrenceSeriesId || agendaToCancel.id;
+        dbActions.cancelAgendaWeekday(
+          seriesId,
+          weekdayNum,
+          agendaToCancel.date,
+          cancelAgendaReason
+        );
+      }
+      showToast(`Seluruh jadwal setiap hari tersebut mulai ${formatDateID(agendaToCancel.date)} dibatalkan.`);
+    } else if (agendaToCancel.id.startsWith('rec-') && agendaToCancel.classIds[0]) {
+      dbActions.cancelClass(agendaToCancel.classIds[0], cancelAgendaReason);
+      showToast('Seluruh jadwal kelas berulang dibatalkan dan notifikasi dikirim ke siswa.');
     } else {
-      dbActions.deleteAgenda(agendaToCancel.id);
-      showToast('Seluruh rangkaian agenda dibatalkan.');
+      const seriesId = agendaToCancel.recurrenceSeriesId || agendaToCancel.id;
+      dbActions.cancelAgendaSeries(seriesId, cancelAgendaReason);
+      showToast('Seluruh jadwal berulang dibatalkan dan notifikasi dikirim ke siswa.');
     }
     setAgendaToCancel(null);
     setCancelAgendaReason('');
+    setCancelChoice('occurrence');
     setActiveDrawerAgenda(null);
   };
 
@@ -530,7 +518,11 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
           navigate(role === 'guru' ? `/guru/ruang/${agendaId}` : `/siswa/ruang/${agendaId}`);
         }}
         onEdit={handleOpenEditAgenda}
-        onRequestCancel={(agenda) => setAgendaToCancel(agenda)}
+        onRequestCancel={(agenda) => {
+          setCancelChoice('occurrence');
+          setCancelAgendaReason('');
+          setAgendaToCancel(agenda);
+        }}
         onPreviewFile={setPreviewFile}
       />
 
@@ -545,50 +537,19 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
         }}
       />
 
-      <Sheet
-        isOpen={Boolean(agendaToCancel)}
+      <CancelAgendaSheet
+        agenda={agendaToCancel}
+        reason={cancelAgendaReason}
+        choice={cancelChoice}
+        onChangeReason={setCancelAgendaReason}
+        onChangeChoice={setCancelChoice}
+        onConfirm={handleConfirmCancelAgenda}
         onClose={() => {
           setAgendaToCancel(null);
           setCancelAgendaReason('');
+          setCancelChoice('occurrence');
         }}
-        title="Batalkan Agenda Pertemuan"
-        subtitle={
-          agendaToCancel
-            ? `${agendaToCancel.title} · ${formatDateID(agendaToCancel.date)}`
-            : undefined
-        }
-      >
-        {agendaToCancel && (
-          <form onSubmit={handleConfirmCancelAgenda} className="space-y-4">
-            <div className="p-3.5 rounded-xl bg-danger-soft border border-danger/30 text-xs text-danger">
-              Sesi ini akan dihapus dari jadwal aktif dan siswa terdaftar akan langsung menerima notifikasi pembatalan.
-            </div>
-            <FormField label="Catatan / Alasan Pembatalan untuk Siswa" hint="Ditampilkan di notifikasi siswa">
-              <Textarea
-                rows={3}
-                value={cancelAgendaReason}
-                onChange={(e) => setCancelAgendaReason(e.target.value)}
-                placeholder="Contoh: Pengajar ada tugas mendadak, jadwal diganti ke pekan depan."
-              />
-            </FormField>
-            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-line">
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => {
-                  setAgendaToCancel(null);
-                  setCancelAgendaReason('');
-                }}
-              >
-                Kembali
-              </Button>
-              <Button type="submit" variant="danger" icon="cancel">
-                Ya, Batalkan &amp; Kirim Notifikasi
-              </Button>
-            </div>
-          </form>
-        )}
-      </Sheet>
+      />
 
       <FilePreviewModal
         isOpen={Boolean(previewFile)}

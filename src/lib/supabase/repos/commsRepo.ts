@@ -315,6 +315,6 @@ export async function fanoutNotificationRpc(params: {
     p_related_type: params.relatedType || null,
     p_related_id: params.relatedId || null,
   });
-  if (error) return 0;
+  if (error) throw new Error(error.message);
   return typeof data === 'number' ? data : 0;
 }

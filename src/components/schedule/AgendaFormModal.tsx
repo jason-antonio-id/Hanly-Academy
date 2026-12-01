@@ -1,6 +1,12 @@
 import React from 'react';
 import { AgendaEntity, TargetSpec, normalizeTargetSpec } from '../../store/db';
-import { todayStr } from '../../lib/date';
+import {
+  formatDateID,
+  getWeekdayNameID,
+  getWeeklySampleDates,
+  parseLocalDate,
+  todayStr,
+} from '../../lib/date';
 import { RichTextEditor } from '../RichTextEditor';
 import { TargetPicker } from '../TargetPicker';
 import { FileUploader } from '../FileUploader';
@@ -33,6 +39,13 @@ export const AgendaFormModal: React.FC<AgendaFormModalProps> = ({
 
   if (!editingAgenda) return null;
 
+  const selectedDate = editingAgenda.date || todayStr();
+  const weekdayNum = parseLocalDate(selectedDate).getDay();
+  const weekdayName = getWeekdayNameID(selectedDate);
+  const sampleDates = getWeeklySampleDates(selectedDate, 4).join(', ');
+  const freq = editingAgenda.recurrence?.frequency || 'once';
+  const isRecurring = freq === 'weekly' || freq === 'daily';
+
   return (
     <Sheet
       isOpen={isOpen}
@@ -62,7 +75,81 @@ export const AgendaFormModal: React.FC<AgendaFormModalProps> = ({
           />
         </FormField>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <FormField label="Opsi Jadwal Meeting">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...editingAgenda,
+                  recurrence: {
+                    frequency: 'once',
+                  },
+                })
+              }
+              aria-pressed={!isRecurring}
+              className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                !isRecurring
+                  ? 'bg-primary-soft border-primary text-ink'
+                  : 'bg-surface border-line text-ink-muted hover:bg-canvas'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <span
+                  className={`material-symbols-outlined text-[18px] ${
+                    !isRecurring ? 'text-primary' : 'text-ink-subtle'
+                  }`}
+                >
+                  today
+                </span>
+                <span className="text-xs font-semibold text-ink">Khusus tanggal ini</span>
+              </div>
+              <p className="text-[11px] text-ink-muted mt-1">
+                Hanya pada {formatDateID(selectedDate, { withDayName: true, shortMonth: true })}.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...editingAgenda,
+                  recurrence: {
+                    frequency: 'weekly',
+                    weekdays: [weekdayNum],
+                    excludedWeekdays: editingAgenda.recurrence?.excludedWeekdays || [],
+                    until: editingAgenda.recurrence?.until || undefined,
+                    excludedDates: editingAgenda.recurrence?.excludedDates || [],
+                  },
+                })
+              }
+              aria-pressed={isRecurring}
+              className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                isRecurring
+                  ? 'bg-primary-soft border-primary text-ink'
+                  : 'bg-surface border-line text-ink-muted hover:bg-canvas'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <span
+                  className={`material-symbols-outlined text-[18px] ${
+                    isRecurring ? 'text-primary' : 'text-ink-subtle'
+                  }`}
+                >
+                  repeat
+                </span>
+                <span className="text-xs font-semibold text-ink">
+                  Setiap hari {weekdayName} di jam ini
+                </span>
+              </div>
+              <p className="text-[11px] text-ink-muted mt-1">
+                Berulang tiap {weekdayName} ({sampleDates}, dst.) di jam yang sama.
+              </p>
+            </button>
+          </div>
+        </FormField>
+
+        <div className={`grid grid-cols-1 ${isRecurring ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
           <FormField label="Tipe">
             <Select
               value={editingAgenda.type || 'live'}
@@ -79,15 +166,55 @@ export const AgendaFormModal: React.FC<AgendaFormModalProps> = ({
             </Select>
           </FormField>
 
-          <FormField label="Tanggal" required>
+          <FormField label={isRecurring ? 'Mulai Tanggal' : 'Tanggal'} required>
             <Input
               type="date"
               required
-              value={editingAgenda.date || todayStr()}
-              onChange={(e) => onChange({ ...editingAgenda, date: e.target.value })}
+              value={selectedDate}
+              onChange={(e) => {
+                const nextDate = e.target.value;
+                const nextWeekday = parseLocalDate(nextDate || todayStr()).getDay();
+                onChange({
+                  ...editingAgenda,
+                  date: nextDate,
+                  ...(freq === 'weekly'
+                    ? {
+                        recurrence: {
+                          ...editingAgenda.recurrence,
+                          frequency: 'weekly',
+                          weekdays: [nextWeekday],
+                        },
+                      }
+                    : {}),
+                });
+              }}
               className="text-base sm:text-sm"
             />
           </FormField>
+
+          {isRecurring && (
+            <FormField label="Sampai Tanggal (Opsional)">
+              <Input
+                type="date"
+                min={selectedDate}
+                value={editingAgenda.recurrence?.until || ''}
+                onChange={(e) =>
+                  onChange({
+                    ...editingAgenda,
+                    recurrence: {
+                      ...editingAgenda.recurrence,
+                      frequency: freq === 'daily' ? 'daily' : 'weekly',
+                      ...(freq === 'weekly' ? { weekdays: [weekdayNum] } : {}),
+                      until: e.target.value || undefined,
+                      excludedDates: editingAgenda.recurrence?.excludedDates || [],
+                      excludedWeekdays: editingAgenda.recurrence?.excludedWeekdays || [],
+                    },
+                  })
+                }
+                className="text-base sm:text-sm"
+              />
+            </FormField>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-3">

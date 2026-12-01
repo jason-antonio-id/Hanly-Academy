@@ -7,7 +7,7 @@ import {
   HanlyDatabase,
   getAgendaRecipientCount,
 } from '../../store/db';
-import { formatDateID, formatTimeRange } from '../../lib/date';
+import { formatDateID, formatTimeRange, getWeekdayNameID } from '../../lib/date';
 import { RichText } from '../RichText';
 import { SCHEDULE_TYPE_CONFIG } from './scheduleConstants';
 import { useIsMobile } from '../../hooks/useIsMobile';
@@ -108,11 +108,24 @@ export const AgendaDrawer: React.FC<AgendaDrawerProps> = ({
 
               <div>
                 <h3 className="text-lg font-semibold text-ink">{agenda.title}</h3>
-                <p className="text-xs text-ink-muted mt-1 flex items-center gap-1.5">
+                <p className="text-xs text-ink-muted mt-1 flex flex-wrap items-center gap-1.5">
                   <span className="material-symbols-outlined text-[16px] text-primary">event</span>
                   <span>{formatDateID(agenda.date)}</span>
                   <span>·</span>
                   <span className="tabular-nums">{formatTimeRange(agenda.start, agenda.end)}</span>
+                  {(agenda.recurrence?.frequency === 'weekly' ||
+                    agenda.recurrence?.frequency === 'daily' ||
+                    agenda.recurrenceSeriesId) && (
+                    <>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-1 text-primary font-medium">
+                        <span className="material-symbols-outlined text-[14px]">repeat</span>
+                        {agenda.recurrence?.frequency === 'weekly'
+                          ? `Tiap ${getWeekdayNameID(agenda.date)} di jam ini`
+                          : 'Tiap hari di jam ini'}
+                      </span>
+                    </>
+                  )}
                 </p>
               </div>
 

@@ -8,6 +8,7 @@ import {
 } from '../../store/db';
 import { Avatar } from '../Branding';
 import { BottomSheet } from '../mobile/BottomSheet';
+import { formatDateID, getWeekdayNameID, getWeeklySampleDates } from '../../lib/date';
 import { Badge, Button, FormField, Input } from '../ui';
 
 export type GuruSheetType =
@@ -32,7 +33,7 @@ interface GuruRuangSheetsProps {
   teacherName: string;
   onToggleAttendance: (studentId: string) => void;
   onMarkAllPresent: () => void;
-  onCancelSession: (reason: string) => void;
+  onCancelSession: (reason: string, choice: 'occurrence' | 'weekday' | 'series') => void;
   onNavigate: (path: string) => void;
 }
 
@@ -53,10 +54,25 @@ export const GuruRuangSheets: React.FC<GuruRuangSheetsProps> = ({
   onNavigate,
 }) => {
   const [cancelReason, setCancelReason] = useState('');
+  const [cancelChoice, setCancelChoice] = useState<'occurrence' | 'weekday' | 'series'>('occurrence');
+
+  const isRecurring = Boolean(
+    currentAgenda.recurrence?.frequency === 'weekly' ||
+      currentAgenda.recurrence?.frequency === 'daily' ||
+      currentAgenda.recurrenceSeriesId ||
+      currentAgenda.id.startsWith('rec-') ||
+      currentAgenda.id.startsWith('recag-') ||
+      currentAgenda.id.startsWith('live-')
+  );
+  const effectiveDate = currentAgenda.date || sessionDate;
+  const shortDate = formatDateID(effectiveDate, { withDayName: false, shortMonth: true });
+  const weekdayName = getWeekdayNameID(effectiveDate);
+  const sampleDates = getWeeklySampleDates(effectiveDate, 4).join(', ');
 
   useEffect(() => {
     if (activeSheet === 'cancel') {
       setCancelReason(currentAgenda.cancelReason || '');
+      setCancelChoice('occurrence');
     }
   }, [activeSheet, currentAgenda.cancelReason]);
 
@@ -352,8 +368,64 @@ export const GuruRuangSheets: React.FC<GuruRuangSheetsProps> = ({
         title="Batalkan Sesi Pertemuan?"
       >
         <div className="space-y-4">
+          {isRecurring && (
+            <FormField label="Pilih Opsi Pembatalan Jadwal">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setCancelChoice('occurrence')}
+                  aria-pressed={cancelChoice === 'occurrence'}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    cancelChoice === 'occurrence'
+                      ? 'bg-primary-soft border-primary text-ink'
+                      : 'bg-surface border-line text-ink-muted hover:bg-canvas'
+                  }`}
+                >
+                  <p className="text-xs font-semibold text-ink">Khusus {shortDate} saja</p>
+                  <p className="text-[11px] text-ink-muted mt-1">
+                    Hanya membatalkan sesi tanggal ini. Jadwal hari {weekdayName} minggu berikutnya tetap aktif.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCancelChoice('weekday')}
+                  aria-pressed={cancelChoice === 'weekday'}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    cancelChoice === 'weekday'
+                      ? 'bg-danger-soft border-danger text-ink'
+                      : 'bg-surface border-line text-ink-muted hover:bg-canvas'
+                  }`}
+                >
+                  <p className="text-xs font-semibold text-ink">Setiap hari {weekdayName}</p>
+                  <p className="text-[11px] text-ink-muted mt-1">
+                    Batalkan tiap {weekdayName} ({sampleDates}, dst.) mulai {shortDate}.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCancelChoice('series')}
+                  aria-pressed={cancelChoice === 'series'}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    cancelChoice === 'series'
+                      ? 'bg-danger-soft border-danger text-ink'
+                      : 'bg-surface border-line text-ink-muted hover:bg-canvas'
+                  }`}
+                >
+                  <p className="text-xs font-semibold text-ink">Semua jadwal berulang</p>
+                  <p className="text-[11px] text-ink-muted mt-1">
+                    Batalkan seluruh rangkaian jadwal kelas/agenda ini secara penuh.
+                  </p>
+                </button>
+              </div>
+            </FormField>
+          )}
+
           <p className="text-xs text-ink-muted">
-            Sesi <strong>{currentAgenda.title}</strong> ({sessionDate}) akan ditandai dibatalkan dan seluruh siswa akan menerima notifikasi.
+            {isRecurring && cancelChoice === 'weekday'
+              ? `Semua jadwal setiap hari ${weekdayName} (${sampleDates}, dst.) mulai ${shortDate} akan dibatalkan dan siswa akan menerima notifikasi.`
+              : isRecurring && cancelChoice === 'series'
+              ? 'Seluruh rangkaian jadwal berulang akan dibatalkan dan semua siswa menerima notifikasi.'
+              : `Sesi khusus tanggal ${shortDate} (${currentAgenda.title}) akan dibatalkan dan seluruh siswa akan menerima notifikasi.`}
           </p>
           <FormField label="Catatan / Alasan Pembatalan untuk Siswa">
             <Input
@@ -371,11 +443,15 @@ export const GuruRuangSheets: React.FC<GuruRuangSheetsProps> = ({
               variant="danger"
               icon="cancel"
               onClick={() => {
-                onCancelSession(cancelReason);
+                onCancelSession(cancelReason, cancelChoice);
                 onClose();
               }}
             >
-              Batalkan Sesi
+              {isRecurring && cancelChoice === 'weekday'
+                ? `Batalkan Tiap Hari ${weekdayName}`
+                : isRecurring && cancelChoice === 'series'
+                ? 'Batalkan Semua Jadwal'
+                : `Batalkan ${shortDate} Saja`}
             </Button>
           </div>
         </div>

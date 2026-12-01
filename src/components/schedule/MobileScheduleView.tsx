@@ -14,7 +14,7 @@ import { MonthGrid, AGENDA_DOT_MAP } from '../mobile/CalendarGrid';
 import { MobileScheduleSheets } from './MobileScheduleSheets';
 import { NotificationCenterModal } from '../NotificationCenterModal';
 import { SCHEDULE_MONTH_NAMES, SCHEDULE_TYPE_CONFIG } from './scheduleConstants';
-import { formatDateID, todayStr } from '../../lib/date';
+import { formatDateID, getWeekdayNameID, todayStr } from '../../lib/date';
 
 interface MobileScheduleViewProps {
   role: 'guru' | 'siswa';
@@ -152,12 +152,14 @@ export const MobileScheduleView: React.FC<MobileScheduleViewProps> = ({
             </span>
           </div>
 
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-line bg-surface text-xs font-medium text-ink shrink-0">
-            <span className="material-symbols-outlined text-[15px] text-ink-muted">
-              {deliveryIcon}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-line bg-surface text-xs font-medium text-ink">
+              <span className="material-symbols-outlined text-[15px] text-ink-muted">
+                {deliveryIcon}
+              </span>
+              <span>{deliveryLabel}</span>
             </span>
-            <span>{deliveryLabel}</span>
-          </span>
+          </div>
         </div>
 
         <div className="pl-4 space-y-1.5">
@@ -192,6 +194,16 @@ export const MobileScheduleView: React.FC<MobileScheduleViewProps> = ({
               <span className="tabular-nums">
                 {agenda.start} - {agenda.end} WIB
               </span>
+              {(agenda.recurrence?.frequency === 'weekly' ||
+                agenda.recurrence?.frequency === 'daily' ||
+                agenda.recurrenceSeriesId) && (
+                <span className="text-primary font-medium">
+                  ·{' '}
+                  {agenda.recurrence?.frequency === 'weekly'
+                    ? `Tiap ${getWeekdayNameID(agenda.date)}`
+                    : 'Tiap hari'}
+                </span>
+              )}
             </div>
           </div>
 
@@ -465,8 +477,16 @@ export const MobileScheduleView: React.FC<MobileScheduleViewProps> = ({
 
       <NotificationCenterModal
         isOpen={notifOpen}
-        notifications={db.notifications.filter((n) => isNotificationVisibleTo(n, role, currentStudent, db))}
+        notifications={db.notifications.filter((n) =>
+          isNotificationVisibleTo(
+            n,
+            role,
+            currentStudent || (role === 'siswa' && user?.id ? { id: user.id } : null),
+            db
+          )
+        )}
         userEmail={user?.email || ''}
+        userId={user?.id}
         onClose={() => setNotifOpen(false)}
       />
     </div>

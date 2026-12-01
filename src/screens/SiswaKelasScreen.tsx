@@ -2,12 +2,13 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   useDb,
+  expandAgendasInRange,
   isVisibleTo,
   isAgendaVisibleToStudent,
   getStudentAttendanceStats,
 } from '../store/db';
 import { useAuth } from '../context/AuthContext';
-import { formatDateID, formatPostedAt, todayStr } from '../lib/date';
+import { addDays, formatDateID, formatPostedAt, todayStr, toLocalDateStr } from '../lib/date';
 import { Badge, Button, Card, EmptyState, IconButton, Section, SnapRow, Stat } from '../components/ui';
 import { XiaoBaoFab } from '../components/ai/XiaoBaoFab';
 import { JoinClassSheet } from '../components/kelas/JoinClassSheet';
@@ -15,21 +16,26 @@ import { JoinClassSheet } from '../components/kelas/JoinClassSheet';
 export const SiswaKelasScreen: React.FC = () => {
   const { user } = useAuth();
   const db = useDb((state) => state);
-  const { classes, students, agendas, announcements, attempts, settings } = db;
+  const { classes, students, announcements, attempts, settings } = db;
   const navigate = useNavigate();
   const [joinOpen, setJoinOpen] = useState(false);
 
   const studentEmail = user?.email || '';
   const currentStudent = students.find(
-    (s) => (user?.studentId && s.id === user.studentId) || s.email.toLowerCase() === studentEmail.toLowerCase()
+    (s) =>
+      (user?.id && s.id === user.id) ||
+      (user?.studentId && s.id === user.studentId) ||
+      s.email.toLowerCase() === studentEmail.toLowerCase()
   );
+  const studentIdentity = currentStudent || (user?.id ? { id: user.id } : null);
 
   const enrolledClasses = classes.filter(
-    (c) => currentStudent && c.studentIds.includes(currentStudent.id) && c.status === 'aktif'
+    (c) => studentIdentity && c.studentIds.includes(studentIdentity.id) && c.status === 'aktif'
   );
 
   const today = todayStr();
-  const upcomingAgendas = agendas
+  const expandedRangeAgendas = expandAgendasInRange(db, today, toLocalDateStr(addDays(today, 30)));
+  const upcomingAgendas = expandedRangeAgendas
     .filter((a) => {
       if (a.cancelled || a.date < today) return false;
       if (a.classIds.length > 0) {
@@ -39,7 +45,7 @@ export const SiswaKelasScreen: React.FC = () => {
         });
         if (!hasActiveClass) return false;
       }
-      return isAgendaVisibleToStudent(a, currentStudent, db);
+      return isAgendaVisibleToStudent(a, studentIdentity, db);
     })
     .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
 
@@ -178,7 +184,7 @@ export const SiswaKelasScreen: React.FC = () => {
           >
             {enrolledClasses.map((cls) => {
               const nowHHmm = new Date().toTimeString().slice(0, 5);
-              const isLiveNow = agendas.some(
+              const isLiveNow = expandedRangeAgendas.some(
                 (a) =>
                   !a.cancelled &&
                   a.type === 'live' &&

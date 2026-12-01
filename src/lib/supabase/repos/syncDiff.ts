@@ -19,13 +19,84 @@ function diffCollection<T extends { id: string }>(
     const prevItem = prevMap.get(id);
     if (!prevItem || JSON.stringify(prevItem) !== JSON.stringify(nextItem)) {
       let eventHint: DiffEntry['eventHint'];
+      let eventMeta: DiffEntry['eventMeta'];
       if (collection === 'class') {
-        const prevCancelled = Boolean((prevItem as unknown as { cancelled?: boolean } | undefined)?.cancelled);
-        const nextCancelled = Boolean((nextItem as unknown as { cancelled?: boolean }).cancelled);
+        const prevCls = prevItem as unknown as {
+          cancelled?: boolean;
+          recurrence?: {
+            excludedWeekdays?: Array<{ weekday: number; fromDate: string }>;
+            excludedDates?: string[];
+          };
+        } | undefined;
+        const nextCls = nextItem as unknown as {
+          cancelled?: boolean;
+          recurrence?: {
+            excludedWeekdays?: Array<{ weekday: number; fromDate: string }>;
+            excludedDates?: string[];
+          };
+        };
+        const prevCancelled = Boolean(prevCls?.cancelled);
+        const nextCancelled = Boolean(nextCls.cancelled);
         if (!prevCancelled && nextCancelled) {
           eventHint = 'class_cancelled';
         } else if (prevCancelled && !nextCancelled && prevItem) {
           eventHint = 'class_restored';
+        } else if (prevCls) {
+          const prevExW = prevCls.recurrence?.excludedWeekdays || [];
+          const nextExW = nextCls.recurrence?.excludedWeekdays || [];
+          const addedW = nextExW.find(
+            (nw) => !prevExW.some((pw) => pw.weekday === nw.weekday && pw.fromDate === nw.fromDate)
+          );
+          if (addedW) {
+            eventHint = 'class_weekday_cancelled';
+            eventMeta = { cancelledDate: addedW.fromDate, cancelledWeekday: addedW.weekday };
+          } else {
+            const prevExDates = prevCls.recurrence?.excludedDates || [];
+            const nextExDates = nextCls.recurrence?.excludedDates || [];
+            const addedDates = nextExDates.filter((d) => !prevExDates.includes(d));
+            if (addedDates.length > 0) {
+              eventHint = 'class_occurrence_cancelled';
+              eventMeta = { cancelledDate: addedDates[addedDates.length - 1] };
+            }
+          }
+        }
+      } else if (collection === 'agenda') {
+        const prevAg = prevItem as unknown as {
+          cancelled?: boolean;
+          recurrence?: {
+            excludedDates?: string[];
+            excludedWeekdays?: Array<{ weekday: number; fromDate: string }>;
+          };
+        } | undefined;
+        const nextAg = nextItem as unknown as {
+          cancelled?: boolean;
+          recurrence?: {
+            excludedDates?: string[];
+            excludedWeekdays?: Array<{ weekday: number; fromDate: string }>;
+          };
+        };
+        const prevCancelled = Boolean(prevAg?.cancelled);
+        const nextCancelled = Boolean(nextAg.cancelled);
+        if (!prevCancelled && nextCancelled) {
+          eventHint = 'agenda_cancelled';
+        } else if (prevAg) {
+          const prevExW = prevAg.recurrence?.excludedWeekdays || [];
+          const nextExW = nextAg.recurrence?.excludedWeekdays || [];
+          const addedW = nextExW.find(
+            (nw) => !prevExW.some((pw) => pw.weekday === nw.weekday && pw.fromDate === nw.fromDate)
+          );
+          if (addedW) {
+            eventHint = 'agenda_weekday_cancelled';
+            eventMeta = { cancelledDate: addedW.fromDate, cancelledWeekday: addedW.weekday };
+          } else {
+            const prevExcluded = prevAg.recurrence?.excludedDates || [];
+            const nextExcluded = nextAg.recurrence?.excludedDates || [];
+            const newlyExcluded = nextExcluded.filter((d) => !prevExcluded.includes(d));
+            if (newlyExcluded.length > 0) {
+              eventHint = 'agenda_occurrence_cancelled';
+              eventMeta = { cancelledDate: newlyExcluded[newlyExcluded.length - 1] };
+            }
+          }
         }
       }
       out.push({
@@ -34,6 +105,7 @@ function diffCollection<T extends { id: string }>(
         data: nextItem as unknown as Record<string, unknown>,
         baseUpdatedAt: updatedAtByKey[`${collection}:${id}`],
         ...(eventHint ? { eventHint } : {}),
+        ...(eventMeta ? { eventMeta } : {}),
       });
     }
   }

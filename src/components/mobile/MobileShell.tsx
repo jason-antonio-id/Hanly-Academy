@@ -89,12 +89,18 @@ export const MobileShell: React.FC<MobileShellProps> = ({ role }) => {
   useScrollRestoration(mainScrollRef);
 
   const userEmail = user?.email || '';
+  const userId = user?.id || '';
   const currentStudent =
     role === 'siswa' && user
       ? db.students.find(
-          (s) => s.id === user.studentId || s.email.toLowerCase() === userEmail.toLowerCase()
+          (s) =>
+            (userId && s.id === userId) ||
+            (user.studentId && s.id === user.studentId) ||
+            s.email.toLowerCase() === userEmail.toLowerCase()
         )
       : null;
+  const visibilityStudent =
+    currentStudent || (role === 'siswa' && userId ? { id: userId } : null);
 
   const unreadChatCount =
     role === 'siswa' && currentStudent
@@ -104,13 +110,20 @@ export const MobileShell: React.FC<MobileShellProps> = ({ role }) => {
       : 0;
 
   const userNotifications = useMemo(
-    () => db.notifications.filter((n) => isNotificationVisibleTo(n, role, currentStudent, db)),
-    [db, role, currentStudent]
+    () => db.notifications.filter((n) => isNotificationVisibleTo(n, role, visibilityStudent, db)),
+    [db, role, visibilityStudent]
   );
 
   const unreadNotifCount = useMemo(
-    () => userNotifications.filter((n) => !n.readBy.includes(userEmail)).length,
-    [userNotifications, userEmail]
+    () =>
+      userNotifications.filter(
+        (n) =>
+          !(
+            (userId ? n.readBy.includes(userId) : false) ||
+            (userEmail ? n.readBy.includes(userEmail) : false)
+          )
+      ).length,
+    [userNotifications, userEmail, userId]
   );
 
   const isHome = location.pathname === (role === 'guru' ? '/guru' : '/siswa');
@@ -366,6 +379,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({ role }) => {
         isOpen={notificationOpen}
         notifications={userNotifications}
         userEmail={userEmail}
+        userId={userId}
         onClose={() => setNotificationOpen(false)}
       />
 

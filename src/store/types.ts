@@ -58,6 +58,9 @@ export interface ClassEntity {
     end: string;    // HH:mm
     startDate?: string; // YYYY-MM-DD
     until?: string; // YYYY-MM-DD
+    excludedWeekdays?: Array<{ weekday: number; fromDate: string; reason?: string }>;
+    excludedDates?: string[]; // YYYY-MM-DD
+    excludedDateReasons?: Record<string, string>;
   };
   meetingLink: string;
   status: 'aktif' | 'arsip';
@@ -78,6 +81,7 @@ export interface ClassEntity {
   progress: {
     done: number;
     total: number;
+    customTotal?: boolean;
   };
 }
 
@@ -94,6 +98,15 @@ export interface TargetSpec {
   mode: 'all' | 'classes' | 'students';
   classIds: string[];
   studentIds: string[];
+}
+
+export interface AgendaRecurrence {
+  frequency: 'once' | 'weekly' | 'daily';
+  weekdays?: number[]; // 0=Min .. 6=Sab
+  excludedWeekdays?: Array<{ weekday: number; fromDate: string; reason?: string }>;
+  until?: string; // YYYY-MM-DD
+  excludedDates?: string[]; // YYYY-MM-DD
+  excludedDateReasons?: Record<string, string>;
 }
 
 export interface AgendaEntity {
@@ -113,6 +126,8 @@ export interface AgendaEntity {
   createdBy: string;
   cancelled?: boolean;
   cancelReason?: string;
+  recurrence?: AgendaRecurrence;
+  recurrenceSeriesId?: string;
 }
 
 export interface MaterialEntity {

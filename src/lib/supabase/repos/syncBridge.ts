@@ -12,6 +12,7 @@ import {
   clearOutboxStore,
   enqueueOutboxOrdered,
   readOrderedOutbox,
+  removeDispatchedOutboxItems,
   setOutboxRetryState,
 } from '../../sync/outboxIdb';
 import { registerSyncBridgeHooks, setSyncStatus, withApplyingRemoteSync } from '../../sync/status';
@@ -37,6 +38,7 @@ let activeUser: User | null = null;
 let updatedAtByKey: Record<string, string> = {};
 let activeChannels: RealtimeChannel[] = [];
 let flushInFlight = false;
+let flushPendingAgain = false;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let retryAttempt = 0;
 let hydrateTimer: ReturnType<typeof setTimeout> | null = null;
@@ -82,6 +84,16 @@ async function persistPerUserCacheSnapshot(db: HanlyDatabase): Promise<void> {
 
 async function hydrateFromSupabase(user: User): Promise<void> {
   if (!supabase || !user.id || !isOnlineNow()) return;
+  if (flushInFlight) {
+    scheduleThrottledHydrate(user, 700);
+    return;
+  }
+  const pendingOutbox = await readOrderedOutbox();
+  if (pendingOutbox.length > 0) {
+    void flushOutboxNow();
+    scheduleThrottledHydrate(user, 800);
+    return;
+  }
 
   const role: 'siswa' | 'guru' = user.role === 'guru' ? 'guru' : 'siswa';
   const [{ items: classes, }, shared, quizBundle] = await Promise.all([
@@ -284,6 +296,15 @@ function setupTargetedRealtime(user: User): void {
         table: 'shared_docs',
       },
       async () => {
+        if (flushInFlight) {
+          scheduleThrottledHydrate(user, 700);
+          return;
+        }
+        const pendingOutbox = await readOrderedOutbox();
+        if (pendingOutbox.length > 0) {
+          void flushOutboxNow();
+          return;
+        }
         const shared = await fetchSharedDocsBundle(undefined, 120).catch(() => null);
         if (!shared) return;
         updatedAtByKey = { ...updatedAtByKey, ...shared.updatedAtByKey };
@@ -343,53 +364,67 @@ function setupTargetedRealtime(user: User): void {
 }
 
 export async function flushOutboxNow(): Promise<void> {
-  if (!activeUser?.id || !isOnlineNow() || flushInFlight) return;
+  if (!activeUser?.id || !isOnlineNow()) return;
+  if (flushInFlight) {
+    flushPendingAgain = true;
+    return;
+  }
   flushInFlight = true;
   try {
-    await flushPendingStorageUploads(activeUser.id).catch(() => 0);
+    do {
+      flushPendingAgain = false;
+      await flushPendingStorageUploads(activeUser.id).catch(() => 0);
 
-    const items = await readOrderedOutbox();
-    if (items.length === 0) {
-      retryAttempt = 0;
-      setOutboxRetryState(0, null);
-      setSyncStatus('connected');
-      return;
-    }
-
-    const db = getDbSnapshot();
-    const failed: typeof items = [];
-
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      try {
-        await dispatchOutboxItemToSupabase(item, activeUser, db, updatedAtByKey);
-      } catch {
-        // Keep this item and any subsequent items to preserve causal order
-        failed.push(...items.slice(i));
+      const items = await readOrderedOutbox();
+      if (items.length === 0) {
+        retryAttempt = 0;
+        setOutboxRetryState(0, null);
+        setSyncStatus('connected');
         break;
       }
-    }
 
-    if (failed.length === 0) {
-      await clearOutboxStore();
-      retryAttempt = 0;
-      setOutboxRetryState(0, null);
-      setSyncStatus('connected');
-      await persistPerUserCacheSnapshot(getDbSnapshot());
-    } else {
-      await clearOutboxStore();
-      await enqueueOutboxOrdered(
-        failed.map(({ seq: _s, opKey: _k, enqueuedAt: _e, ...rest }) => rest)
-      );
-      retryAttempt += 1;
-      const delayMs = Math.min(30_000, 1500 * Math.pow(2, retryAttempt));
-      setOutboxRetryState(retryAttempt, Date.now() + delayMs);
-      setSyncStatus('reconnecting');
-      if (retryTimer) clearTimeout(retryTimer);
-      retryTimer = setTimeout(() => {
-        void flushOutboxNow();
-      }, delayMs);
-    }
+      const db = getDbSnapshot();
+      const dispatchedSeqs: number[] = [];
+      let hadFailure = false;
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        try {
+          await dispatchOutboxItemToSupabase(item, activeUser, db, updatedAtByKey);
+          if (item.seq !== undefined) {
+            dispatchedSeqs.push(item.seq);
+          }
+        } catch {
+          hadFailure = true;
+          break;
+        }
+      }
+
+      const remaining =
+        dispatchedSeqs.length > 0
+          ? await removeDispatchedOutboxItems(dispatchedSeqs)
+          : await readOrderedOutbox();
+
+      if (!hadFailure) {
+        retryAttempt = 0;
+        setOutboxRetryState(0, null);
+        setSyncStatus('connected');
+        await persistPerUserCacheSnapshot(getDbSnapshot());
+        if (remaining.length > 0) {
+          flushPendingAgain = true;
+        }
+      } else {
+        retryAttempt += 1;
+        const delayMs = Math.min(30_000, 1500 * Math.pow(2, retryAttempt));
+        setOutboxRetryState(retryAttempt, Date.now() + delayMs);
+        setSyncStatus('reconnecting');
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => {
+          void flushOutboxNow();
+        }, delayMs);
+        break;
+      }
+    } while (flushPendingAgain && activeUser?.id && isOnlineNow());
   } finally {
     flushInFlight = false;
   }

@@ -15,7 +15,7 @@ import { RuangSessionSection } from '../components/ruang/RuangSessionSection';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { Badge, Button, Card, EmptyState, ListRow, ScrollArea } from '../components/ui';
 import { showToast } from '../utils/toast';
-import { formatDateID, todayStr } from '../lib/date';
+import { formatDateID, parseLocalDate, todayStr } from '../lib/date';
 
 export const GuruRuangKelasScreen: React.FC = () => {
   const { agendaId } = useParams<{ agendaId?: string }>();
@@ -112,9 +112,38 @@ export const GuruRuangKelasScreen: React.FC = () => {
     showToast('Semua siswa pada sesi ini ditandai hadir.');
   };
 
-  const handleCancelSession = (reason: string) => {
-    dbActions.cancelAgenda(currentAgenda, reason);
-    showToast('Sesi pertemuan dibatalkan dan notifikasi dikirim ke siswa.');
+  const handleCancelSession = (
+    reason: string,
+    choice: 'occurrence' | 'weekday' | 'series' = 'occurrence'
+  ) => {
+    const effectiveDate = currentAgenda.date || sessionDate;
+    if (choice === 'weekday') {
+      const weekdayNum = parseLocalDate(effectiveDate).getDay();
+      if ((currentAgenda.id.startsWith('rec-') || currentAgenda.id.startsWith('live-')) && currentAgenda.classIds[0]) {
+        dbActions.cancelClassWeekday(currentAgenda.classIds[0], weekdayNum, effectiveDate, reason);
+      } else {
+        const seriesId = currentAgenda.recurrenceSeriesId || currentAgenda.id;
+        dbActions.cancelAgendaWeekday(seriesId, weekdayNum, effectiveDate, reason);
+      }
+      showToast(`Seluruh jadwal setiap hari tersebut mulai ${effectiveDate} dibatalkan.`);
+      return;
+    }
+    if (choice === 'series') {
+      if ((currentAgenda.id.startsWith('rec-') || currentAgenda.id.startsWith('live-')) && currentAgenda.classIds[0]) {
+        dbActions.cancelClass(currentAgenda.classIds[0], reason);
+        showToast('Seluruh jadwal kelas berulang dibatalkan dan notifikasi dikirim ke siswa.');
+      } else {
+        const seriesId = currentAgenda.recurrenceSeriesId || currentAgenda.id;
+        dbActions.cancelAgendaSeries(seriesId, reason);
+        showToast('Seluruh jadwal berulang dibatalkan dan notifikasi dikirim ke siswa.');
+      }
+      return;
+    }
+    dbActions.cancelAgenda(
+      currentAgenda.date ? currentAgenda : { ...currentAgenda, date: sessionDate },
+      reason
+    );
+    showToast(`Sesi tanggal ${effectiveDate} dibatalkan dan notifikasi dikirim ke siswa.`);
   };
 
   const isCancelled = Boolean(currentAgenda.cancelled || resolvedClass?.cancelled);

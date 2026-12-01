@@ -15,6 +15,8 @@ import { buildDiffMutations } from '../lib/supabase/repos/syncDiff';
 import { SiswaRuangKelasScreen } from '../screens/SiswaRuangKelasScreen';
 import { GuruRuangKelasScreen } from '../screens/GuruRuangKelasScreen';
 import { AgendaDrawer } from '../components/schedule/AgendaDrawer';
+import { AgendaFormModal } from '../components/schedule/AgendaFormModal';
+import { CancelAgendaSheet } from '../components/schedule/CancelAgendaSheet';
 import { ChatBubble } from '../components/chat/ChatBubble';
 import type { User } from '../types';
 import { DEFAULT_TEACHER_PROFILE, type ChatMessage, type ClassEntity, type HanlyDatabase } from '../store/types';
@@ -274,6 +276,10 @@ describe('Ruang Kelas, Class Cancellation, Storage & Chat Fixes', () => {
     expect(guruContainer.textContent).toContain('More');
     expect(guruContainer.textContent).toContain('Aktivitas di sesi ini');
     expect(guruContainer.textContent).toContain('Pustaka Materi');
+
+    fireEvent.click(screen.getByText('Batalkan Sesi'));
+    expect(screen.getByText('Khusus 9 Des 2026 saja')).toBeTruthy();
+    expect(screen.getByText('Setiap hari Rabu')).toBeTruthy();
   });
 
   it('keeps ChatBubble message action popover compact (w-44) and clamped inside viewport for Guru & Siswa', () => {
@@ -365,5 +371,137 @@ describe('Ruang Kelas, Class Cancellation, Storage & Chat Fixes', () => {
     };
     const restoreDiffs = buildDiffMutations(cancelled, restored, teacherUser, {});
     expect(restoreDiffs.find((d) => d.collection === 'class')?.eventHint).toBe('class_restored');
+  });
+
+  it('supports weekly weekday agendas (e.g. every Tuesday Dec 8, 15, 22, 29), single-date vs every-weekday cancellation, and UI choices', () => {
+    const savedSeries = dbActions.saveAgenda({
+      type: 'live',
+      title: 'Kelas Percakapan Selasa',
+      date: '2026-12-08',
+      start: '19:00',
+      end: '20:00',
+      classIds: ['cls-1'],
+      participantIds: ['stu-1'],
+      target: { mode: 'classes', classIds: ['cls-1'], studentIds: [] },
+      meetingLink: 'https://meet.google.com/selasa-hanly',
+      topic: 'Nada Mandarin',
+      notes: 'Hadir tepat waktu',
+      attachments: [],
+      recurrence: { frequency: 'weekly', weekdays: [2], until: '2026-12-31' },
+      createdBy: 'Jason',
+    });
+
+    const dbWithWeekly = getDbSnapshot();
+    const expanded = expandAgendasInRange(dbWithWeekly, '2026-12-01', '2026-12-31').filter(
+      (a) => a.recurrenceSeriesId === savedSeries.id
+    );
+    expect(expanded.map((a) => a.date)).toEqual([
+      '2026-12-08',
+      '2026-12-15',
+      '2026-12-22',
+      '2026-12-29',
+    ]);
+
+    const dec08Occurrence = expanded.find((a) => a.date === '2026-12-08')!;
+    const dec15Occurrence = expanded.find((a) => a.date === '2026-12-15')!;
+    expect(dec15Occurrence.id).toBe(`recag-${savedSeries.id}-2026-12-15`);
+    const resolvedRoom = resolveRoomSession(dbWithWeekly, dec15Occurrence.id, '2026-12-08');
+    expect(resolvedRoom?.agenda.date).toBe('2026-12-15');
+    expect(resolvedRoom?.cls?.id).toBe('cls-1');
+
+    // Cancel ONLY Dec 8 -> Dec 15, 22, 29 stay active
+    dbActions.cancelAgenda(dec08Occurrence, 'Pengajar ada urusan tanggal 8');
+    const afterSingleCancel = getDbSnapshot();
+    const expandedAfterSingle = expandAgendasInRange(afterSingleCancel, '2026-12-01', '2026-12-31').filter(
+      (a) => a.recurrenceSeriesId === savedSeries.id
+    );
+    expect(expandedAfterSingle.map((a) => a.date)).toEqual([
+      '2026-12-15',
+      '2026-12-22',
+      '2026-12-29',
+    ]);
+    expect(
+      afterSingleCancel.notifications.some(
+        (n) => n.title.includes('Agenda Dibatalkan') && n.body.includes('Pengajar ada urusan tanggal 8')
+      )
+    ).toBe(true);
+
+    const teacherUser: User = {
+      id: 'tea-1',
+      teacherId: 'tea-1',
+      name: 'Jason',
+      email: 'jason@hanly.id',
+      role: 'guru',
+      avatarInitials: 'JS',
+    };
+    const occurrenceDiff = buildDiffMutations(dbWithWeekly, afterSingleCancel, teacherUser, {}).find(
+      (d) => d.collection === 'agenda' && d.id === savedSeries.id
+    );
+    expect(occurrenceDiff?.eventHint).toBe('agenda_occurrence_cancelled');
+    expect(occurrenceDiff?.eventMeta?.cancelledDate).toBe('2026-12-08');
+
+    // Cancel EVERY Tuesday starting Dec 15 -> Dec 15, 22, 29 are all cancelled
+    dbActions.cancelAgendaWeekday(savedSeries.id, 2, '2026-12-15', 'Selasa dialihkan ke semester baru');
+    const afterWeekdayCancel = getDbSnapshot();
+    const expandedAfterWeekday = expandAgendasInRange(afterWeekdayCancel, '2026-12-01', '2026-12-31').filter(
+      (a) => a.recurrenceSeriesId === savedSeries.id
+    );
+    expect(expandedAfterWeekday).toHaveLength(0);
+    const weekdayDiff = buildDiffMutations(afterSingleCancel, afterWeekdayCancel, teacherUser, {}).find(
+      (d) => d.collection === 'agenda' && d.id === savedSeries.id
+    );
+    expect(weekdayDiff?.eventHint).toBe('agenda_weekday_cancelled');
+    expect(weekdayDiff?.eventMeta).toEqual({ cancelledDate: '2026-12-15', cancelledWeekday: 2 });
+
+    // Cancel ONLY Mondays on a Mon+Wed recurring class (cls-1) from Dec 14 onwards -> Wednesdays stay active
+    dbActions.cancelClassWeekday('cls-1', 1, '2026-12-14', 'Hari Senin libur');
+    const afterClassWeekdayCancel = getDbSnapshot();
+    const clsSessionsAfterMonCancel = expandAgendasInRange(afterClassWeekdayCancel, '2026-12-07', '2026-12-23')
+      .filter((a) => a.id.startsWith('rec-cls-1-'))
+      .map((a) => a.date);
+    expect(clsSessionsAfterMonCancel).toEqual(['2026-12-09', '2026-12-16', '2026-12-23']);
+
+    // UI verification: AgendaFormModal 2 schedule choices for Tuesday Dec 8
+    const onChangeSpy = vi.fn();
+    render(
+      <MemoryRouter>
+        <AgendaFormModal
+          isOpen={true}
+          editingAgenda={{ title: 'Sesi Baru', date: '2026-12-08', recurrence: { frequency: 'once' } }}
+          onChange={onChangeSpy}
+          onSubmit={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    expect(screen.getByText('Khusus tanggal ini')).toBeTruthy();
+    expect(screen.getByText('Setiap hari Selasa di jam ini')).toBeTruthy();
+    fireEvent.click(screen.getByText('Setiap hari Selasa di jam ini'));
+    expect(onChangeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recurrence: expect.objectContaining({ frequency: 'weekly', weekdays: [2] }),
+      })
+    );
+    cleanup();
+
+    // UI verification: CancelAgendaSheet 2 cancel choices for Tuesday Dec 8
+    const onChoiceSpy = vi.fn();
+    render(
+      <MemoryRouter>
+        <CancelAgendaSheet
+          agenda={dec08Occurrence}
+          reason=""
+          choice="occurrence"
+          onChangeReason={vi.fn()}
+          onChangeChoice={onChoiceSpy}
+          onConfirm={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    expect(screen.getByText('Khusus 8 Des 2026 saja')).toBeTruthy();
+    expect(screen.getByText('Setiap hari Selasa')).toBeTruthy();
+    fireEvent.click(screen.getByText('Setiap hari Selasa'));
+    expect(onChoiceSpy).toHaveBeenCalledWith('weekday');
   });
 });

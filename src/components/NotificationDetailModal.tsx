@@ -6,10 +6,12 @@ import { NotificationEntity, FileAttachment, dbActions, useDb } from '../store/d
 import { RichText } from './RichText';
 import { FilePreviewModal } from './FilePreviewModal';
 import { formatPostedAt } from '../lib/date';
+import { useAuth } from '../context/AuthContext';
 
 interface NotificationDetailModalProps {
   notification: NotificationEntity | null;
   userEmail: string;
+  userId?: string;
   onClose: () => void;
 }
 
@@ -27,8 +29,11 @@ const TYPE_ICONS: Record<string, string> = {
 export const NotificationDetailModal: React.FC<NotificationDetailModalProps> = ({
   notification,
   userEmail,
+  userId,
   onClose,
 }) => {
+  const { user } = useAuth();
+  const readKey = userId ?? user?.id ?? userEmail;
   const navigate = useNavigate();
   const teacherProfile = useDb((db) => db.teacherProfile);
   const reduced = useMotionSafe();
@@ -54,7 +59,7 @@ export const NotificationDetailModal: React.FC<NotificationDetailModalProps> = (
 
   const handleToggleUnread = () => {
     if (!notification) return;
-    dbActions.markNotificationUnread(notification.id, userEmail);
+    dbActions.markNotificationUnread(notification.id, readKey);
     onClose();
   };
 

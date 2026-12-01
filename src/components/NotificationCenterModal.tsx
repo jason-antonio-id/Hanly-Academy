@@ -6,11 +6,13 @@ import { NotificationEntity, FileAttachment, dbActions, useDb } from '../store/d
 import { RichText } from './RichText';
 import { FilePreviewModal } from './FilePreviewModal';
 import { formatPostedAt } from '../lib/date';
+import { useAuth } from '../context/AuthContext';
 
 interface NotificationCenterModalProps {
   isOpen: boolean;
   notifications: NotificationEntity[];
   userEmail: string;
+  userId?: string;
   onClose: () => void;
 }
 
@@ -40,8 +42,16 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   isOpen,
   notifications,
   userEmail,
+  userId,
   onClose,
 }) => {
+  const { user } = useAuth();
+  const effectiveUserId = userId ?? user?.id ?? '';
+  const readKey = effectiveUserId || userEmail;
+  const isNotifRead = (n: NotificationEntity) =>
+    (effectiveUserId ? n.readBy.includes(effectiveUserId) : false) ||
+    (userEmail ? n.readBy.includes(userEmail) : false);
+
   const navigate = useNavigate();
   const teacherProfile = useDb((db) => db.teacherProfile);
   const reduced = useMotionSafe();
@@ -74,14 +84,14 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
 
       let matchFilter = true;
       if (selectedFilter === 'unread') {
-        matchFilter = !n.readBy.includes(userEmail);
+        matchFilter = !isNotifRead(n);
       } else if (selectedFilter !== 'all') {
         matchFilter = n.type === selectedFilter;
       }
 
       return matchSearch && matchFilter;
     });
-  }, [notifications, searchQuery, selectedFilter, userEmail]);
+  }, [notifications, searchQuery, selectedFilter, userEmail, effectiveUserId]);
 
   useEffect(() => {
     if (filtered.length > 0 && (!selectedNotificationId || !filtered.some((n) => n.id === selectedNotificationId))) {
@@ -95,7 +105,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
 
   const handleSelect = (n: NotificationEntity) => {
     setSelectedNotificationId(n.id);
-    dbActions.markNotificationRead(n.id, userEmail);
+    dbActions.markNotificationRead(n.id, readKey);
     setIsMobileDetailOpen(true);
   };
 
@@ -145,7 +155,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                     {!isMobileDetailOpen && (
                       <button
                         type="button"
-                        onClick={() => dbActions.markAllNotificationsRead(userEmail)}
+                        onClick={() => dbActions.markAllNotificationsRead(readKey)}
                         aria-label="Tandai semua dibaca"
                         className="w-11 h-11 rounded-full bg-surface text-ink flex items-center justify-center cursor-pointer tap-press"
                       >
@@ -214,7 +224,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => dbActions.markAllNotificationsRead(userEmail)}
+                    onClick={() => dbActions.markAllNotificationsRead(readKey)}
                     className="text-xs font-medium text-primary hover:underline px-2 py-1 cursor-pointer"
                   >
                     Tandai Semua Dibaca
@@ -282,7 +292,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
                     ) : (
                       filtered.map((item) => {
                         const isSelected = activeNotification?.id === item.id;
-                        const isUnread = !item.readBy.includes(userEmail);
+                        const isUnread = !isNotifRead(item);
                         const icon = TYPE_ICONS[item.type] || 'notifications';
 
                         return (

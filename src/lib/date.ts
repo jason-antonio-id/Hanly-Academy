@@ -102,6 +102,20 @@ export function formatDateID(
   return `${day} ${monthName} ${year}`;
 }
 
+export function getWeekdayNameID(d: Date | string): string {
+  const date = typeof d === 'string' ? parseLocalDate(d) : d;
+  return DAY_NAMES_ID[date.getDay()] || 'Senin';
+}
+
+export function getWeeklySampleDates(startDateStr: string, count = 4): string[] {
+  const samples: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const dt = addDays(startDateStr, i * 7);
+    samples.push(`${dt.getDate()} ${MONTH_SHORT_ID[dt.getMonth()]}`);
+  }
+  return samples;
+}
+
 /**
  * Formats time range with WIB suffix:
  * e.g., "09:20 - 11:00 WIB"

@@ -18,7 +18,15 @@ export interface OutboxMutationItem {
   deleted?: boolean;
   baseUpdatedAt?: string;
   enqueuedAt: number;
-  eventHint?: 'class_cancelled' | 'class_restored';
+  eventHint?:
+    | 'class_cancelled'
+    | 'class_restored'
+    | 'class_weekday_cancelled'
+    | 'class_occurrence_cancelled'
+    | 'agenda_cancelled'
+    | 'agenda_occurrence_cancelled'
+    | 'agenda_weekday_cancelled';
+  eventMeta?: { cancelledDate?: string; cancelledWeekday?: number };
 }
 
 export interface OfflineSyncStats {
@@ -224,6 +232,31 @@ export async function enqueueOutboxOrdered(
   }
 
   return nextList;
+}
+
+export async function removeDispatchedOutboxItems(dispatchedSeqs: number[]): Promise<OutboxMutationItem[]> {
+  if (dispatchedSeqs.length === 0) return readLocalFallback();
+  const seqSet = new Set(dispatchedSeqs);
+  const current = await readOrderedOutbox();
+  const remaining = current.filter((item) => item.seq === undefined || !seqSet.has(item.seq));
+  writeLocalFallback(remaining);
+  if (remaining.length === 0) {
+    emitStats({ pendingOutboxCount: 0, retryAttempt: 0, nextRetryAt: null });
+  }
+  if (!hasIndexedDb()) return remaining;
+  try {
+    const db = await openOfflineDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_OUTBOX, 'readwrite');
+      const store = tx.objectStore(STORE_OUTBOX);
+      for (const seq of dispatchedSeqs) {
+        store.delete(seq);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {}
+  return remaining;
 }
 
 export async function clearOutboxStore(): Promise<void> {

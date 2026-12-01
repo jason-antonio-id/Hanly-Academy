@@ -105,6 +105,30 @@ export async function fetchClassesPage(options: {
         };
       });
 
+    const rawExcludedWeekdays = Array.isArray(sched.excludedWeekdays)
+      ? sched.excludedWeekdays
+          .filter(
+            (ew): ew is Record<string, unknown> =>
+              Boolean(ew && typeof ew === 'object' && typeof (ew as Record<string, unknown>).fromDate === 'string')
+          )
+          .map((ew) => ({
+            weekday: Number(ew.weekday ?? 0),
+            fromDate: String(ew.fromDate),
+            ...(typeof ew.reason === 'string' && ew.reason ? { reason: ew.reason } : {}),
+          }))
+      : undefined;
+    const rawExcludedDates = Array.isArray(sched.excludedDates)
+      ? sched.excludedDates.filter((d): d is string => typeof d === 'string')
+      : undefined;
+    const rawExcludedDateReasons =
+      sched.excludedDateReasons && typeof sched.excludedDateReasons === 'object' && !Array.isArray(sched.excludedDateReasons)
+        ? Object.fromEntries(
+            Object.entries(sched.excludedDateReasons as Record<string, unknown>).filter(
+              (entry): entry is [string, string] => typeof entry[1] === 'string'
+            )
+          )
+        : undefined;
+
     const entity: ClassEntity & { updatedAtIso: string } = {
       id: row.id,
       code: row.code,
@@ -119,6 +143,15 @@ export async function fetchClassesPage(options: {
         end: typeof sched.end === 'string' ? sched.end : '20:30',
         startDate: typeof sched.startDate === 'string' ? sched.startDate : undefined,
         until: typeof sched.until === 'string' ? sched.until : undefined,
+        ...(rawExcludedWeekdays && rawExcludedWeekdays.length > 0
+          ? { excludedWeekdays: rawExcludedWeekdays }
+          : {}),
+        ...(rawExcludedDates && rawExcludedDates.length > 0
+          ? { excludedDates: rawExcludedDates }
+          : {}),
+        ...(rawExcludedDateReasons && Object.keys(rawExcludedDateReasons).length > 0
+          ? { excludedDateReasons: rawExcludedDateReasons }
+          : {}),
       },
       meetingLink: row.meeting_link || '',
       status: row.status,
@@ -129,11 +162,12 @@ export async function fetchClassesPage(options: {
       capacity: row.capacity || 30,
       joinCode: row.join_code,
       joinMode: row.join_mode,
-      aiStudentFeatures: row.ai_student_features,
+      aiStudentFeatures: row.ai_student_features ?? true,
       pendingMembers,
       progress: {
         done: Number(prog.done || 0),
         total: Number(prog.total || 12),
+        ...(prog.customTotal ? { customTotal: true } : {}),
       },
       updatedAtIso: row.updated_at,
     };
@@ -276,6 +310,9 @@ export async function upsertClassToSupabase(cls: ClassEntity, ownerId: string): 
           end: cls.recurrence.end,
           startDate: cls.recurrence.startDate || null,
           until: cls.recurrence.until || null,
+          excludedWeekdays: cls.recurrence.excludedWeekdays || [],
+          excludedDates: cls.recurrence.excludedDates || [],
+          excludedDateReasons: cls.recurrence.excludedDateReasons || {},
           cancelled: Boolean(cls.cancelled),
           cancelReason: cls.cancelReason || null,
           cancelledAt: cls.cancelledAt || null,
@@ -285,7 +322,7 @@ export async function upsertClassToSupabase(cls: ClassEntity, ownerId: string): 
         capacity: cls.capacity || 30,
         join_code: joinCode,
         join_mode: cls.joinMode || 'auto',
-        ai_student_features: Boolean(cls.aiStudentFeatures),
+        ai_student_features: cls.aiStudentFeatures ?? true,
         progress: cls.progress as unknown as Json,
       },
       { onConflict: 'id' }
@@ -294,6 +331,24 @@ export async function upsertClassToSupabase(cls: ClassEntity, ownerId: string): 
     .maybeSingle();
 
   if (error) throw new Error(error.message);
+
+  const validMemberUuids = Array.from(new Set(cls.studentIds || [])).filter((sid) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sid)
+  );
+  if (validMemberUuids.length > 0) {
+    await supabase
+      .from('class_members')
+      .upsert(
+        validMemberUuids.map((student_id) => ({
+          class_id: id,
+          student_id,
+          status: 'active' as const,
+        })),
+        { onConflict: 'class_id,student_id', ignoreDuplicates: true }
+      )
+      .then(() => undefined, () => undefined);
+  }
+
   return data?.updated_at || null;
 }
 
