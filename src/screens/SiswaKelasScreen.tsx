@@ -101,7 +101,12 @@ export const SiswaKelasScreen: React.FC = () => {
             </div>
             <h2 className="text-base font-semibold text-ink">{nextLiveSession.title}</h2>
             <p className="text-xs text-ink-muted">
-              Pengajar: {nextLiveSession.createdBy || db.teacherProfile?.name || 'Pengajar'} · {nextLiveSession.topic}
+              Pengajar:{' '}
+              {nextLiveSession.createdBy &&
+              !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(nextLiveSession.createdBy)
+                ? nextLiveSession.createdBy
+                : db.teacherProfile?.name || 'Pengajar'}{' '}
+              · {nextLiveSession.topic}
             </p>
           </div>
 
@@ -211,8 +216,11 @@ export const SiswaKelasScreen: React.FC = () => {
                     </div>
 
                     {cls.cancelled && (
-                      <div className="p-2.5 rounded-lg bg-danger-soft border border-danger/30 text-xs text-danger">
-                        Kelas dibatalkan sementara{cls.cancelReason ? `: ${cls.cancelReason}` : '.'}
+                      <div className="p-2.5 rounded-lg bg-danger-soft border border-danger/30 text-xs text-danger space-y-0.5">
+                        <p className="font-semibold">Kelas dibatalkan sementara oleh pengajar.</p>
+                        {cls.cancelReason && (
+                          <p className="text-danger">Catatan pengajar: {cls.cancelReason}</p>
+                        )}
                       </div>
                     )}
 

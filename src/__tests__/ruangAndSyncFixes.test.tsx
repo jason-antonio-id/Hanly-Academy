@@ -11,11 +11,13 @@ import {
   resolveRoomSession,
 } from '../store/selectors';
 import { downloadPrivateFileBlob } from '../lib/supabase/repos/storageRepo';
+import { buildDiffMutations } from '../lib/supabase/repos/syncDiff';
 import { SiswaRuangKelasScreen } from '../screens/SiswaRuangKelasScreen';
 import { GuruRuangKelasScreen } from '../screens/GuruRuangKelasScreen';
+import { AgendaDrawer } from '../components/schedule/AgendaDrawer';
 import { ChatBubble } from '../components/chat/ChatBubble';
 import type { User } from '../types';
-import type { ChatMessage, ClassEntity, HanlyDatabase } from '../store/types';
+import { DEFAULT_TEACHER_PROFILE, type ChatMessage, type ClassEntity, type HanlyDatabase } from '../store/types';
 
 let mockUser: User | null = null;
 
@@ -239,9 +241,10 @@ describe('Ruang Kelas, Class Cancellation, Storage & Chat Fixes', () => {
     expect(siswaContainer.textContent).toContain('More');
     expect(siswaContainer.textContent).toContain('Aktivitas di sesi ini');
     expect(siswaContainer.textContent).toContain('Pustaka Materi');
-    expect(siswaContainer.textContent).toContain('bab1.pdf');
+    // Modul Pelajaran PDFs (bab1.pdf) must NOT be mixed/duplicated inside Aktivitas di sesi ini
+    expect(siswaContainer.textContent).not.toContain('bab1.pdf');
 
-    // Open More sheet on Siswa screen -> Asesmen & Kuis appears, Pustaka Materi does NOT duplicate inside More
+    // Open More sheet on Siswa screen -> Asesmen & Kuis appears
     fireEvent.click(screen.getAllByText('More')[0]);
     expect(screen.getByText('Asesmen & Kuis')).toBeTruthy();
 
@@ -305,9 +308,62 @@ describe('Ruang Kelas, Class Cancellation, Storage & Chat Fixes', () => {
 
     fireEvent.click(screen.getByLabelText('Opsi pesan'));
     const menu = screen.getByRole('menu');
+    expect(menu.className).toContain('fixed');
     expect(menu.className).toContain('w-44');
-    expect(menu.className).toContain('max-w-[calc(100vw-2.5rem)]');
+    expect(menu.className).toContain('max-w-[calc(100vw-1.5rem)]');
     expect(menu.className).not.toContain('w-52');
     expect(screen.getByText('Hapus untuk semua')).toBeTruthy();
+  });
+
+  it('masks raw UUID in agenda.createdBy and emits class_cancelled / class_restored diff hints for student notification fanout', () => {
+    const db = getDbSnapshot();
+    db.teacherProfile = {
+      ...(db.teacherProfile || DEFAULT_TEACHER_PROFILE),
+      name: 'Jason',
+    };
+    const uuidAgenda = {
+      ...db.agendas[0],
+      createdBy: 'de557ba2-13d5-4b53-af83-f4406b08cc1e',
+    };
+
+    render(
+      <MemoryRouter>
+        <AgendaDrawer
+          role="siswa"
+          agenda={uuidAgenda}
+          db={db}
+          onClose={vi.fn()}
+          onOpenRoom={vi.fn()}
+          onEdit={vi.fn()}
+          onRequestCancel={vi.fn()}
+          onPreviewFile={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    expect(document.body.textContent).toContain('Jason');
+    expect(document.body.textContent).not.toContain('de557ba2-13d5-4b53-af83-f4406b08cc1e');
+
+    const prev = makeSeededDb();
+    const cancelled = {
+      ...prev,
+      classes: [{ ...prev.classes[0], cancelled: true, cancelReason: 'Sakit demam' }],
+    };
+    const teacherUser: User = {
+      id: 'tea-1',
+      teacherId: 'tea-1',
+      name: 'Jason',
+      email: 'jason@hanly.id',
+      role: 'guru',
+      avatarInitials: 'JS',
+    };
+    const cancelDiffs = buildDiffMutations(prev, cancelled, teacherUser, {});
+    expect(cancelDiffs.find((d) => d.collection === 'class')?.eventHint).toBe('class_cancelled');
+
+    const restored = {
+      ...cancelled,
+      classes: [{ ...cancelled.classes[0], cancelled: false, cancelReason: undefined }],
+    };
+    const restoreDiffs = buildDiffMutations(cancelled, restored, teacherUser, {});
+    expect(restoreDiffs.find((d) => d.collection === 'class')?.eventHint).toBe('class_restored');
   });
 });

@@ -18,6 +18,7 @@ export interface OutboxMutationItem {
   deleted?: boolean;
   baseUpdatedAt?: string;
   enqueuedAt: number;
+  eventHint?: 'class_cancelled' | 'class_restored';
 }
 
 export interface OfflineSyncStats {

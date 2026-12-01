@@ -355,12 +355,12 @@ export const GuruRuangSheets: React.FC<GuruRuangSheetsProps> = ({
           <p className="text-xs text-ink-muted">
             Sesi <strong>{currentAgenda.title}</strong> ({sessionDate}) akan ditandai dibatalkan dan seluruh siswa akan menerima notifikasi.
           </p>
-          <FormField label="Alasan Pembatalan (Opsional)">
+          <FormField label="Catatan / Alasan Pembatalan untuk Siswa">
             <Input
               type="text"
               value={cancelReason}
               onChange={(e) => setCancelReason(e.target.value)}
-              placeholder="Contoh: Pengajar berhalangan hadir"
+              placeholder="Contoh: Pengajar berhalangan hadir, diganti ke pekan depan"
             />
           </FormField>
           <div className="flex justify-end gap-2 pt-2 border-t border-line">

@@ -78,6 +78,39 @@ export async function dispatchOutboxItemToSupabase(
       } else if (user.role === 'guru') {
         const up = await upsertClassToSupabase(cls, uid);
         if (up) updatedAtByKey[`class:${cls.id}`] = up;
+        const teacherName = db.teacherProfile?.name || user.name || 'Pengajar';
+        if (item.eventHint === 'class_cancelled') {
+          const reason = (cls.cancelReason || '').trim();
+          await fanoutNotificationRpc({
+            type: 'kelas',
+            title: `Kelas Dibatalkan: ${cls.code}`,
+            body: reason
+              ? `Kelas ${cls.name} dibatalkan oleh ${teacherName}. Catatan pengajar: ${reason}`
+              : `Kelas ${cls.name} dibatalkan sementara oleh ${teacherName}.`,
+            bodyHtml: `<p>Kelas <strong>${cls.code} - ${cls.name}</strong> telah dibatalkan oleh ${teacherName}.</p>${
+              reason ? `<p><strong>Catatan pengajar:</strong> ${reason}</p>` : ''
+            }`,
+            meta: [
+              { label: 'Kelas', value: `${cls.code} (${cls.level})` },
+              ...(reason ? [{ label: 'Catatan Pengajar', value: reason }] : []),
+            ],
+            target: { mode: 'classes', classIds: [cls.id], studentIds: [] },
+            link: '/siswa/kelas',
+            relatedType: 'class',
+            relatedId: cls.id,
+          });
+        } else if (item.eventHint === 'class_restored') {
+          await fanoutNotificationRpc({
+            type: 'kelas',
+            title: `Kelas Diaktifkan Kembali: ${cls.code}`,
+            body: `Kelas ${cls.name} kembali berjalan sesuai jadwal bersama ${teacherName}.`,
+            meta: [{ label: 'Kelas', value: `${cls.code} (${cls.level})` }],
+            target: { mode: 'classes', classIds: [cls.id], studentIds: [] },
+            link: '/siswa/kelas',
+            relatedType: 'class',
+            relatedId: cls.id,
+          });
+        }
       }
       return;
     }

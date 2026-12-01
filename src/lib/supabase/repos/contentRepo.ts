@@ -72,13 +72,15 @@ function mapSharedDocRow(
     });
     out.updatedAtByKey[`material:${row.id}`] = row.updated_at;
   } else if (row.collection === 'agenda') {
+    const rawCreatedBy = typeof data.createdBy === 'string' ? data.createdBy.trim() : '';
+    const isUuidLike = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawCreatedBy);
     out.agendas.push({
       ...(data as unknown as AgendaEntity),
       id: row.id,
       target,
       classIds: target.classIds,
       participantIds: target.studentIds,
-      createdBy: row.author_id,
+      createdBy: rawCreatedBy && !isUuidLike ? rawCreatedBy : '',
     });
     out.updatedAtByKey[`agenda:${row.id}`] = row.updated_at;
   } else if (row.collection === 'announcement') {

@@ -18,11 +18,22 @@ function diffCollection<T extends { id: string }>(
   for (const [id, nextItem] of nextMap.entries()) {
     const prevItem = prevMap.get(id);
     if (!prevItem || JSON.stringify(prevItem) !== JSON.stringify(nextItem)) {
+      let eventHint: DiffEntry['eventHint'];
+      if (collection === 'class') {
+        const prevCancelled = Boolean((prevItem as unknown as { cancelled?: boolean } | undefined)?.cancelled);
+        const nextCancelled = Boolean((nextItem as unknown as { cancelled?: boolean }).cancelled);
+        if (!prevCancelled && nextCancelled) {
+          eventHint = 'class_cancelled';
+        } else if (prevCancelled && !nextCancelled && prevItem) {
+          eventHint = 'class_restored';
+        }
+      }
       out.push({
         collection,
         id,
         data: nextItem as unknown as Record<string, unknown>,
         baseUpdatedAt: updatedAtByKey[`${collection}:${id}`],
+        ...(eventHint ? { eventHint } : {}),
       });
     }
   }

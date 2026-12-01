@@ -46,9 +46,15 @@ export const RuangSessionSection: React.FC<RuangSessionSectionProps> = ({
 }) => {
   const periodStart = resolvedClass?.recurrence?.startDate || sessionTiles[0]?.date;
   const periodEnd = resolvedClass?.recurrence?.until || sessionTiles[sessionTiles.length - 1]?.date;
-  const allMaterialAttachments = classMaterials.flatMap((m) =>
-    (m.attachments || []).map((att) => ({ ...att, materialTitle: m.title }))
-  );
+  const sessionAttachments = React.useMemo(() => {
+    const seen = new Set<string>();
+    return (currentAgenda.attachments || []).filter((file) => {
+      const key = file.blobKey || file.id;
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [currentAgenda.attachments]);
 
   return (
     <div className="space-y-4">
@@ -182,9 +188,9 @@ export const RuangSessionSection: React.FC<RuangSessionSectionProps> = ({
               </a>
             )}
 
-            {currentAgenda.attachments && currentAgenda.attachments.length > 0 && (
+            {sessionAttachments.length > 0 && (
               <div className="space-y-1.5">
-                {currentAgenda.attachments.map((file) => (
+                {sessionAttachments.map((file) => (
                   <button
                     key={file.id}
                     type="button"
@@ -203,52 +209,29 @@ export const RuangSessionSection: React.FC<RuangSessionSectionProps> = ({
               </div>
             )}
 
-            {/* Pustaka Materi inside Aktivitas di sesi ini */}
-            <div className="rounded-lg bg-surface/10 p-2.5 space-y-2">
-              <button
-                type="button"
-                onClick={onOpenLibrary}
-                className="w-full min-h-[40px] flex items-center justify-between gap-2 text-left text-xs cursor-pointer tap-press"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="material-symbols-outlined text-[18px] text-white shrink-0">
-                    menu_book
-                  </span>
-                  <div className="min-w-0">
-                    <p className="font-semibold text-white truncate">Pustaka Materi</p>
-                    <p className="text-white/80 truncate">
-                      {classMaterials.length > 0
-                        ? `${classMaterials.length} modul & ${allMaterialAttachments.length} berkas tersinkron`
-                        : 'Buka pustaka materi kelas'}
-                    </p>
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-[16px] text-white shrink-0">
-                  chevron_right
+            {/* Pustaka Materi shortcut inside Aktivitas di sesi ini (separate from session attachments) */}
+            <button
+              type="button"
+              onClick={onOpenLibrary}
+              className="w-full min-h-[44px] rounded-lg bg-surface/10 hover:bg-surface/20 p-2.5 flex items-center justify-between gap-2 text-left text-xs cursor-pointer tap-press transition-colors"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="material-symbols-outlined text-[18px] text-white shrink-0">
+                  menu_book
                 </span>
-              </button>
-
-              {allMaterialAttachments.length > 0 && (
-                <div className="space-y-1 border-t border-white/15 pt-2">
-                  {allMaterialAttachments.slice(0, 4).map((att) => (
-                    <button
-                      key={att.id}
-                      type="button"
-                      onClick={() => onPreviewFile(att)}
-                      className="w-full min-h-[38px] px-2.5 py-1.5 rounded-md bg-surface/10 hover:bg-surface/20 flex items-center justify-between gap-2 text-left text-xs cursor-pointer tap-press"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="material-symbols-outlined text-[15px] text-white shrink-0">
-                          picture_as_pdf
-                        </span>
-                        <span className="truncate text-white font-medium">{att.name}</span>
-                      </div>
-                      <span className="text-white/90 shrink-0 font-medium">Buka</span>
-                    </button>
-                  ))}
+                <div className="min-w-0">
+                  <p className="font-semibold text-white truncate">Pustaka Materi</p>
+                  <p className="text-white/80 truncate">
+                    {classMaterials.length > 0
+                      ? `${classMaterials.length} modul pembelajaran tersedia · Buka pustaka`
+                      : 'Buka pustaka modul & bahan ajar kelas'}
+                  </p>
                 </div>
-              )}
-            </div>
+              </div>
+              <span className="material-symbols-outlined text-[16px] text-white shrink-0">
+                chevron_right
+              </span>
+            </button>
           </div>
         </div>
       )}

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { AgendaEntity, ChatMessage, FileAttachment } from '../../store/db';
 import { downloadPrivateFileBlob } from '../../lib/supabase/repos/storageRepo';
@@ -44,17 +45,61 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
   onOpenLightbox,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [openDir, setOpenDir] = useState<'up' | 'down'>('up');
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number }>({ top: 16, left: 16 });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
 
+  const computeMenuPosition = () => {
+    if (!triggerRef.current || typeof window === 'undefined') return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const scrollEl = triggerRef.current.closest('.overflow-y-auto');
+    const scrollRect = scrollEl ? scrollEl.getBoundingClientRect() : null;
+
+    const menuWidth = 176; // w-44 (11rem)
+    const itemCount =
+      2 + (message.text ? 1 : 0) + (userRole === 'guru' && onToggleFollowUp ? 1 : 0) + (isOwn ? 1 : 0);
+    const estimatedHeight = itemCount * 34 + 16;
+
+    const safeTop = Math.max(12, scrollRect ? scrollRect.top + 4 : 12);
+    const safeBottom = Math.min(window.innerHeight - 12, scrollRect ? scrollRect.bottom - 4 : window.innerHeight - 12);
+
+    const spaceAbove = rect.top - safeTop;
+    const spaceBelow = safeBottom - rect.bottom;
+    const openDown = spaceAbove < estimatedHeight && spaceBelow >= spaceAbove;
+
+    const rawTop = openDown ? rect.bottom + 6 : rect.top - estimatedHeight - 6;
+    const clampedTop = Math.max(
+      12,
+      Math.min(window.innerHeight - estimatedHeight - 12, rawTop)
+    );
+
+    const rawLeft = isOwn ? rect.right - menuWidth : rect.left;
+    const clampedLeft = Math.max(
+      12,
+      Math.min(window.innerWidth - menuWidth - 12, rawLeft)
+    );
+
+    setMenuPos({ top: Math.round(clampedTop), left: Math.round(clampedLeft) });
+  };
+
   const handleToggleMenu = () => {
-    if (!menuOpen && triggerRef.current) {
-      const rect = triggerRef.current.getBoundingClientRect();
-      setOpenDir(rect.top < 230 ? 'down' : 'up');
+    if (!menuOpen) {
+      computeMenuPosition();
     }
     setMenuOpen((o) => !o);
   };
+
+  useEffect(() => {
+    if (!menuOpen || typeof window === 'undefined') return;
+    const closeOnMove = () => setMenuOpen(false);
+    const scrollEl = triggerRef.current?.closest('.overflow-y-auto');
+    window.addEventListener('resize', closeOnMove);
+    scrollEl?.addEventListener('scroll', closeOnMove, { passive: true });
+    return () => {
+      window.removeEventListener('resize', closeOnMove);
+      scrollEl?.removeEventListener('scroll', closeOnMove);
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     let active = true;
@@ -272,85 +317,86 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
         </div>
       </div>
 
-      {menuOpen && !isDeleted && (
-        <>
-          <div
-            className="fixed inset-0 z-20"
-            onClick={() => setMenuOpen(false)}
-            aria-hidden="true"
-          />
-          <div
-            role="menu"
-            className={`absolute ${
-              openDir === 'down' ? 'top-full mt-1' : 'bottom-full mb-1'
-            } z-30 w-44 max-w-[calc(100vw-2.5rem)] bg-surface rounded-xl border border-line shadow-float py-1 text-xs ${
-              isOwn ? 'right-0' : 'left-0'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                onReply(message);
-              }}
-              className="w-full px-3 py-1.5 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
+      {menuOpen &&
+        !isDeleted &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <>
+            <div
+              className="fixed inset-0 z-[100]"
+              onClick={() => setMenuOpen(false)}
+              aria-hidden="true"
+            />
+            <div
+              role="menu"
+              style={{ top: menuPos.top, left: menuPos.left }}
+              className="fixed z-[110] w-44 max-w-[calc(100vw-1.5rem)] bg-surface rounded-xl border border-line shadow-float py-1 text-xs"
             >
-              <span className="material-symbols-outlined text-[15px] shrink-0">reply</span>
-              <span className="truncate">Balas</span>
-            </button>
-            {message.text && (
               <button
                 type="button"
                 onClick={() => {
                   setMenuOpen(false);
-                  onCopy(message.text);
+                  onReply(message);
                 }}
                 className="w-full px-3 py-1.5 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[15px] shrink-0">content_copy</span>
-                <span className="truncate">Salin teks</span>
+                <span className="material-symbols-outlined text-[15px] shrink-0">reply</span>
+                <span className="truncate">Balas</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                onForwardToNote(message.id);
-              }}
-              className="w-full px-3 py-1.5 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[15px] shrink-0">note_add</span>
-              <span className="truncate">Ke catatan</span>
-            </button>
-            {userRole === 'guru' && onToggleFollowUp && (
+              {message.text && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onCopy(message.text);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px] shrink-0">content_copy</span>
+                  <span className="truncate">Salin teks</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
                   setMenuOpen(false);
-                  onToggleFollowUp();
+                  onForwardToNote(message.id);
                 }}
                 className="w-full px-3 py-1.5 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[15px] shrink-0">flag</span>
-                <span className="truncate">{isThreadFlagged ? 'Hapus tindak lanjut' : 'Tindak lanjut'}</span>
+                <span className="material-symbols-outlined text-[15px] shrink-0">note_add</span>
+                <span className="truncate">Ke catatan</span>
               </button>
-            )}
-            {isOwn && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onDeleteForAll(message.id);
-                }}
-                className="w-full px-3 py-1.5 text-left hover:bg-danger-soft text-danger flex items-center gap-2 cursor-pointer border-t border-line mt-1 pt-1.5"
-              >
-                <span className="material-symbols-outlined text-[15px] shrink-0">delete</span>
-                <span className="truncate">Hapus untuk semua</span>
-              </button>
-            )}
-          </div>
-        </>
-      )}
+              {userRole === 'guru' && onToggleFollowUp && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onToggleFollowUp();
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px] shrink-0">flag</span>
+                  <span className="truncate">{isThreadFlagged ? 'Hapus tindak lanjut' : 'Tindak lanjut'}</span>
+                </button>
+              )}
+              {isOwn && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onDeleteForAll(message.id);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-danger-soft text-danger flex items-center gap-2 cursor-pointer border-t border-line mt-1 pt-1.5"
+                >
+                  <span className="material-symbols-outlined text-[15px] shrink-0">delete</span>
+                  <span className="truncate">Hapus untuk semua</span>
+                </button>
+              )}
+            </div>
+          </>,
+          document.body
+        )}
     </div>
   );
 };

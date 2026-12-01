@@ -24,7 +24,7 @@ import {
   formatDateID,
 } from '../../lib/date';
 import { FilePreviewModal } from '../FilePreviewModal';
-import { ConfirmModal } from '../ConfirmModal';
+import { Button, FormField, Sheet, Textarea } from '../ui';
 import { showToast } from '../../utils/toast';
 import { exportAgendasToICS } from './scheduleIcs';
 import { ScheduleToolbar } from './ScheduleToolbar';
@@ -73,6 +73,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
   const [editingAgenda, setEditingAgenda] = useState<Partial<AgendaEntity> | null>(null);
 
   const [agendaToCancel, setAgendaToCancel] = useState<AgendaEntity | null>(null);
+  const [cancelAgendaReason, setCancelAgendaReason] = useState('');
   const [cancelChoice] = useState<'occurrence' | 'series'>('occurrence');
 
   const listContainerRef = useRef<HTMLDivElement>(null);
@@ -407,16 +408,18 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
     showToast(`Agenda "${saved.title}" disimpan.`);
   };
 
-  const handleConfirmCancelAgenda = () => {
+  const handleConfirmCancelAgenda = (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!agendaToCancel) return;
     if (cancelChoice === 'occurrence') {
-      dbActions.cancelAgenda(agendaToCancel);
-      showToast(`Sesi tanggal ${agendaToCancel.date} dibatalkan.`);
+      dbActions.cancelAgenda(agendaToCancel, cancelAgendaReason);
+      showToast(`Sesi tanggal ${agendaToCancel.date} dibatalkan dan notifikasi dikirim ke siswa.`);
     } else {
       dbActions.deleteAgenda(agendaToCancel.id);
       showToast('Seluruh rangkaian agenda dibatalkan.');
     }
     setAgendaToCancel(null);
+    setCancelAgendaReason('');
     setActiveDrawerAgenda(null);
   };
 
@@ -542,19 +545,50 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
         }}
       />
 
-      {agendaToCancel && (
-        <ConfirmModal
-          isOpen={Boolean(agendaToCancel)}
-          title="Batalkan Agenda"
-          message={`Apakah Anda yakin ingin membatalkan agenda "${agendaToCancel.title}" pada ${formatDateID(
-            agendaToCancel.date
-          )}? Siswa terkait akan menerima notifikasi pembatalan.`}
-          confirmLabel="Ya, Batalkan"
-          variant="danger"
-          onConfirm={handleConfirmCancelAgenda}
-          onCancel={() => setAgendaToCancel(null)}
-        />
-      )}
+      <Sheet
+        isOpen={Boolean(agendaToCancel)}
+        onClose={() => {
+          setAgendaToCancel(null);
+          setCancelAgendaReason('');
+        }}
+        title="Batalkan Agenda Pertemuan"
+        subtitle={
+          agendaToCancel
+            ? `${agendaToCancel.title} · ${formatDateID(agendaToCancel.date)}`
+            : undefined
+        }
+      >
+        {agendaToCancel && (
+          <form onSubmit={handleConfirmCancelAgenda} className="space-y-4">
+            <div className="p-3.5 rounded-xl bg-danger-soft border border-danger/30 text-xs text-danger">
+              Sesi ini akan dihapus dari jadwal aktif dan siswa terdaftar akan langsung menerima notifikasi pembatalan.
+            </div>
+            <FormField label="Catatan / Alasan Pembatalan untuk Siswa" hint="Ditampilkan di notifikasi siswa">
+              <Textarea
+                rows={3}
+                value={cancelAgendaReason}
+                onChange={(e) => setCancelAgendaReason(e.target.value)}
+                placeholder="Contoh: Pengajar ada tugas mendadak, jadwal diganti ke pekan depan."
+              />
+            </FormField>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-line">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setAgendaToCancel(null);
+                  setCancelAgendaReason('');
+                }}
+              >
+                Kembali
+              </Button>
+              <Button type="submit" variant="danger" icon="cancel">
+                Ya, Batalkan &amp; Kirim Notifikasi
+              </Button>
+            </div>
+          </form>
+        )}
+      </Sheet>
 
       <FilePreviewModal
         isOpen={Boolean(previewFile)}

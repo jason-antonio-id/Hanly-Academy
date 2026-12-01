@@ -119,7 +119,11 @@ export const AgendaDrawer: React.FC<AgendaDrawerProps> = ({
               <div className="p-4 rounded-xl bg-canvas border border-line space-y-2.5 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-ink-muted">Pengajar</span>
-                  <span className="font-medium text-ink">{agenda.createdBy}</span>
+                  <span className="font-medium text-ink">
+                    {agenda.createdBy && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(agenda.createdBy)
+                      ? agenda.createdBy
+                      : db.teacherProfile?.name || 'Pengajar'}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-ink-muted">Kelas</span>

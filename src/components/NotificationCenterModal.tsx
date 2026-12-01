@@ -28,6 +28,7 @@ const TYPE_ICONS: Record<string, string> = {
 const CATEGORIES = [
   { id: 'all', label: 'Semua' },
   { id: 'unread', label: 'Belum Dibaca' },
+  { id: 'kelas', label: 'Kelas' },
   { id: 'agenda', label: 'Agenda' },
   { id: 'materi', label: 'Materi' },
   { id: 'kuis', label: 'Kuis' },
