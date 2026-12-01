@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useDb, dbActions, ClassEntity, EDUCATION_LEVEL_LABELS, EducationLevel } from '../store/db';
+import { useDb, dbActions, ClassEntity, EducationLevel } from '../store/db';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ClassRosterModal } from '../components/kelas/ClassRosterModal';
+import { ClassFormModal } from '../components/kelas/ClassFormModal';
+import { CancelClassSheet } from '../components/kelas/CancelClassSheet';
 import { getClassAiConsent, requiresParentOrSchoolConsent } from '../store/aiConsentStore';
+import { addDays, formatDateID, toLocalDateStr, todayStr } from '../lib/date';
 import { showToast } from '../utils/toast';
-import { Badge, Button, Card, Checkbox, EmptyState, FormField, IconButton, Input, PageHeader, Select, Sheet, SnapRow, Switch } from '../components/ui';
+import { Badge, Button, Card, Checkbox, EmptyState, IconButton, PageHeader, Sheet, SnapRow, Switch } from '../components/ui';
 
 export const GuruKelasScreen: React.FC = () => {
   const { db } = useDb();
@@ -25,6 +28,8 @@ export const GuruKelasScreen: React.FC = () => {
   const [recurrenceDays, setRecurrenceDays] = useState<number[]>([1, 3]);
   const [startTime, setStartTime] = useState('14:00');
   const [endTime, setEndTime] = useState('16:00');
+  const [startDate, setStartDate] = useState(() => todayStr());
+  const [untilDate, setUntilDate] = useState(() => toLocalDateStr(addDays(todayStr(), 84)));
   const [meetingLink, setMeetingLink] = useState('');
   const [capacity, setCapacity] = useState(15);
   const [status, setStatus] = useState<'aktif' | 'arsip'>('aktif');
@@ -32,6 +37,7 @@ export const GuruKelasScreen: React.FC = () => {
   const [joinMode, setJoinMode] = useState<'auto' | 'approval'>('auto');
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
   const [classToDelete, setClassToDelete] = useState<ClassEntity | null>(null);
+  const [classToCancel, setClassToCancel] = useState<ClassEntity | null>(null);
   const [aiConsentClass, setAiConsentClass] = useState<ClassEntity | null>(null);
   const [aiConsentEnabled, setAiConsentEnabled] = useState(false);
   const [checkParent, setCheckParent] = useState(false);
@@ -49,6 +55,7 @@ export const GuruKelasScreen: React.FC = () => {
   };
 
   const openCreateModal = () => {
+    const tStr = todayStr();
     setEditingClassId(null);
     setName('');
     setCode('');
@@ -58,6 +65,8 @@ export const GuruKelasScreen: React.FC = () => {
     setRecurrenceDays([1, 3]);
     setStartTime('14:00');
     setEndTime('16:00');
+    setStartDate(tStr);
+    setUntilDate(toLocalDateStr(addDays(tStr, 84)));
     setMeetingLink(db.teacherProfile?.defaultMeetingLink || '');
     setCapacity(15);
     setStatus('aktif');
@@ -68,6 +77,7 @@ export const GuruKelasScreen: React.FC = () => {
   };
 
   const openEditModal = (cls: ClassEntity) => {
+    const tStr = todayStr();
     setEditingClassId(cls.id);
     setName(cls.name);
     setCode(cls.code);
@@ -77,6 +87,8 @@ export const GuruKelasScreen: React.FC = () => {
     setRecurrenceDays(cls.recurrence?.days || [1, 3]);
     setStartTime(cls.recurrence?.start || '14:00');
     setEndTime(cls.recurrence?.end || '16:00');
+    setStartDate(cls.recurrence?.startDate || tStr);
+    setUntilDate(cls.recurrence?.until || toLocalDateStr(addDays(tStr, 84)));
     setMeetingLink(cls.meetingLink);
     setCapacity(cls.capacity || 15);
     setStatus(cls.status);
@@ -92,8 +104,13 @@ export const GuruKelasScreen: React.FC = () => {
       showToast('Harap isi Nama Kelas dan Kode Kelas');
       return;
     }
+    if (startDate && untilDate && untilDate < startDate) {
+      showToast('Tanggal selesai tidak boleh lebih awal dari tanggal mulai');
+      return;
+    }
 
     const finalJoinCode = (joinCode || makeJoinCode(code)).trim().toUpperCase();
+    const existingCls = editingClassId ? classes.find((c) => c.id === editingClassId) : undefined;
 
     dbActions.saveClass({
       id: editingClassId || undefined,
@@ -107,15 +124,19 @@ export const GuruKelasScreen: React.FC = () => {
         days: recurrenceDays,
         start: startTime,
         end: endTime,
-        until: '2027-06-30',
+        startDate: startDate || undefined,
+        until: untilDate || undefined,
       },
       meetingLink: meetingLink.trim(),
       status,
+      cancelled: existingCls?.cancelled,
+      cancelReason: existingCls?.cancelReason,
+      cancelledAt: existingCls?.cancelledAt,
       joinCode: finalJoinCode,
       joinMode,
       studentIds: selectedStudentIds,
       capacity: Number(capacity) || 15,
-      progress: {
+      progress: existingCls?.progress || {
         done: 0,
         total: 12,
       },
@@ -132,8 +153,6 @@ export const GuruKelasScreen: React.FC = () => {
       setClassToDelete(null);
     }
   };
-
-  const dayLabels = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 
   const toggleRecurrenceDay = (dayIndex: number) => {
     if (recurrenceDays.includes(dayIndex)) {
@@ -216,9 +235,13 @@ export const GuruKelasScreen: React.FC = () => {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Badge tone="primary">{cls.code} · {cls.level}</Badge>
-                        <Badge tone={aiConsent.enabled ? 'success' : 'neutral'}>
-                          {aiConsent.enabled ? 'AI Aktif' : 'AI Nonaktif'}
-                        </Badge>
+                        {cls.cancelled ? (
+                          <Badge tone="danger" dot>Dibatalkan</Badge>
+                        ) : (
+                          <Badge tone={aiConsent.enabled ? 'success' : 'neutral'}>
+                            {aiConsent.enabled ? 'AI Aktif' : 'AI Nonaktif'}
+                          </Badge>
+                        )}
                         {pendingCount > 0 && (
                           <Badge tone="warning">{pendingCount} Menunggu</Badge>
                         )}
@@ -228,6 +251,12 @@ export const GuruKelasScreen: React.FC = () => {
 
                     <Badge tone="neutral" className="shrink-0">{enrolledCount}/{cls.capacity}</Badge>
                   </div>
+
+                  {cls.cancelled && (
+                    <div className="p-2.5 rounded-lg bg-danger-soft border border-danger/30 text-xs text-danger">
+                      Kelas dibatalkan sementara{cls.cancelReason ? `: ${cls.cancelReason}` : '.'}
+                    </div>
+                  )}
 
                   <div className="space-y-1.5 text-xs text-ink-muted bg-canvas p-3 rounded-xl border border-line min-w-0">
                     <div className="flex items-center justify-between gap-2 min-w-0">
@@ -247,6 +276,16 @@ export const GuruKelasScreen: React.FC = () => {
                       <span className="material-symbols-outlined text-[18px] text-primary shrink-0">schedule</span>
                       <span className="truncate">{cls.scheduleText}</span>
                     </div>
+                    {(cls.recurrence?.startDate || cls.recurrence?.until) && (
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="material-symbols-outlined text-[18px] text-primary shrink-0">date_range</span>
+                        <span className="truncate">
+                          {cls.recurrence?.startDate ? formatDateID(cls.recurrence.startDate, { withDayName: false, shortMonth: true }) : 'Sekarang'}
+                          {' – '}
+                          {cls.recurrence?.until ? formatDateID(cls.recurrence.until, { withDayName: false, shortMonth: true }) : 'Seterusnya'}
+                        </span>
+                      </div>
+                    )}
                     {cls.meetingLink && (
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="material-symbols-outlined text-[18px] text-primary shrink-0">video_call</span>
@@ -289,11 +328,33 @@ export const GuruKelasScreen: React.FC = () => {
                     />
                   </div>
 
-                  <div className="flex items-center justify-between text-xs pt-1 text-ink-muted">
-                    <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs pt-1 text-ink-muted">
+                    <div className="flex flex-wrap items-center gap-1">
                       <Button size="sm" variant="ghost" icon="edit" onClick={() => openEditModal(cls)}>
                         Edit
                       </Button>
+                      {cls.cancelled ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon="refresh"
+                          onClick={() => {
+                            dbActions.restoreClass(cls.id);
+                            showToast(`Kelas ${cls.code} diaktifkan kembali.`);
+                          }}
+                        >
+                          Aktifkan
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon="cancel"
+                          onClick={() => setClassToCancel(cls)}
+                        >
+                          Batalkan
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"
@@ -305,7 +366,7 @@ export const GuruKelasScreen: React.FC = () => {
                           showToast(`Status kelas ${cls.code} diubah`);
                         }}
                       >
-                        {cls.status === 'aktif' ? 'Arsipkan' : 'Aktifkan'}
+                        {cls.status === 'aktif' ? 'Arsip' : 'Aktif'}
                       </Button>
                     </div>
 
@@ -334,155 +395,51 @@ export const GuruKelasScreen: React.FC = () => {
         onEditRoster={openEditModal}
       />
 
-      <Sheet
+      <ClassFormModal
         isOpen={showClassModal}
+        editingClassId={editingClassId}
+        name={name}
+        code={code}
+        level={level}
+        educationLevel={educationLevel}
+        meetingLink={meetingLink}
+        capacity={capacity}
+        status={status}
+        recurrenceDays={recurrenceDays}
+        startTime={startTime}
+        endTime={endTime}
+        startDate={startDate}
+        untilDate={untilDate}
+        joinCode={joinCode}
+        joinMode={joinMode}
         onClose={() => setShowClassModal(false)}
-        title={editingClassId ? 'Edit Pengaturan Kelas' : 'Buka Kelas Binaan Baru'}
-      >
-        <form onSubmit={handleSaveClass} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <FormField label="Nama Kelas" required>
-              <Input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Mandarin Tingkat Menengah A"
-                required
-              />
-            </FormField>
-            <FormField label="Kode Kelas" required>
-              <Input
-                type="text"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="HSK4-A"
-                required
-              />
-            </FormField>
-          </div>
+        onSubmit={handleSaveClass}
+        onChangeName={setName}
+        onChangeCode={setCode}
+        onChangeLevel={setLevel}
+        onChangeEducationLevel={setEducationLevel}
+        onChangeMeetingLink={setMeetingLink}
+        onChangeCapacity={setCapacity}
+        onChangeStatus={setStatus}
+        onToggleRecurrenceDay={toggleRecurrenceDay}
+        onChangeStartTime={setStartTime}
+        onChangeEndTime={setEndTime}
+        onChangeStartDate={setStartDate}
+        onChangeUntilDate={setUntilDate}
+        onChangeJoinCode={setJoinCode}
+        onRandomizeJoinCode={() => setJoinCode(makeJoinCode(code || 'HNL'))}
+        onChangeJoinMode={setJoinMode}
+      />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <FormField label="Tingkat HSK">
-              <Select value={level} onChange={(e) => setLevel(e.target.value)}>
-                <option value="HSK 1">HSK 1</option>
-                <option value="HSK 2">HSK 2</option>
-                <option value="HSK 3">HSK 3</option>
-                <option value="HSK 4">HSK 4</option>
-                <option value="HSK 5">HSK 5</option>
-                <option value="HSK 6">HSK 6</option>
-              </Select>
-            </FormField>
-            <FormField label="Jenjang">
-              <Select
-                value={educationLevel}
-                onChange={(e) => setEducationLevel(e.target.value as EducationLevel)}
-              >
-                {(Object.keys(EDUCATION_LEVEL_LABELS) as EducationLevel[]).map((k) => (
-                  <option key={k} value={k}>
-                    {EDUCATION_LEVEL_LABELS[k]}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
-            <FormField label="Kapasitas Maksimal" required>
-              <Input
-                type="number"
-                value={capacity}
-                onChange={(e) => setCapacity(Number(e.target.value))}
-                min={1}
-                max={50}
-                required
-              />
-            </FormField>
-            <FormField label="Status Kelas">
-              <Select value={status} onChange={(e) => setStatus(e.target.value as 'aktif' | 'arsip')}>
-                <option value="aktif">Aktif Berjalan</option>
-                <option value="arsip">Arsip / Selesai</option>
-              </Select>
-            </FormField>
-          </div>
-
-          <FormField label="Tautan Ruang Live (Opsional)">
-            <Input
-              type="url"
-              value={meetingLink}
-              onChange={(e) => setMeetingLink(e.target.value)}
-              placeholder="https://meet.google.com/... atau tautan video kelas"
-            />
-          </FormField>
-
-          <div className="p-3.5 rounded-xl bg-canvas border border-line space-y-3">
-            <label className="block text-xs font-semibold text-ink">Pola Hari Perkuliahan Rutin</label>
-            <div className="grid grid-cols-7 gap-1 sm:flex sm:gap-2">
-              {dayLabels.map((day, idx) => {
-                const isSelected = recurrenceDays.includes(idx);
-                return (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => toggleRecurrenceDay(idx)}
-                    className={`min-h-[40px] sm:px-3 rounded-lg text-xs font-medium transition-colors tap-press cursor-pointer ${
-                      isSelected
-                        ? 'bg-primary text-white font-semibold'
-                        : 'bg-surface text-ink-muted border border-line'
-                    }`}
-                  >
-                    {day}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <FormField label="Jam Mulai (WIB)">
-                <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
-              </FormField>
-              <FormField label="Jam Selesai (WIB)">
-                <Input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
-              </FormField>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-canvas border border-line">
-            <FormField label="Kode Gabung Kelas" hint="Dibagikan kepada siswa">
-              <div className="flex gap-2">
-                <Input
-                  type="text"
-                  value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                  className="font-mono uppercase"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setJoinCode(makeJoinCode(code || 'HNL'))}
-                >
-                  Acak
-                </Button>
-              </div>
-            </FormField>
-
-            <FormField label="Mode Bergabung Siswa">
-              <Select value={joinMode} onChange={(e) => setJoinMode(e.target.value as 'auto' | 'approval')}>
-                <option value="auto">Otomatis Masuk dengan Kode</option>
-                <option value="approval">Perlu Persetujuan Pengajar</option>
-              </Select>
-            </FormField>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-primary-soft/50 border border-primary-border text-xs text-ink-muted">
-            Setelah kelas dibuat, bagikan <strong className="text-ink">Kode Gabung</strong> kepada siswa atau buka menu <strong className="text-ink">Siswa</strong> untuk menambahkan akun siswa menggunakan email terdaftar.
-          </div>
-
-          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 pt-3 border-t border-line">
-            <Button type="button" variant="secondary" onClick={() => setShowClassModal(false)}>
-              Batal
-            </Button>
-            <Button type="submit">{editingClassId ? 'Simpan Perubahan' : 'Buat Kelas'}</Button>
-          </div>
-        </form>
-      </Sheet>
+      <CancelClassSheet
+        cls={classToCancel}
+        onClose={() => setClassToCancel(null)}
+        onConfirm={(classId, reason) => {
+          dbActions.cancelClass(classId, reason);
+          showToast('Kelas dibatalkan dan siswa telah diberi tahu.');
+          setClassToCancel(null);
+        }}
+      />
 
       <ConfirmModal
         isOpen={!!classToDelete}

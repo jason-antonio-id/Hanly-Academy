@@ -4,112 +4,55 @@ import {
   useDb,
   dbActions,
   FileAttachment,
-  expandAgendasInRange,
-  getClassSessionsInRange,
+  buildClassSessionTiles,
   getStudentAttendanceStats,
   isVisibleTo,
   normalizeTargetSpec,
+  resolveRoomSession,
 } from '../store/db';
 import { useAuth } from '../context/AuthContext';
 import { FilePreviewModal } from '../components/FilePreviewModal';
 import { Avatar } from '../components/Branding';
 import { SiswaRuangSheets, MobileSheetType } from '../components/ruang/SiswaRuangSheets';
+import { RuangSessionSection } from '../components/ruang/RuangSessionSection';
 import { useIsMobile } from '../hooks/useIsMobile';
-import { ScrollArea, SnapRow } from '../components/ui';
+import { Badge, Button, Card, ScrollArea } from '../components/ui';
 import { showToast } from '../utils/toast';
-import { formatDateID, todayStr, addDays, toLocalDateStr } from '../lib/date';
+import { todayStr } from '../lib/date';
 
 export const SiswaRuangKelasScreen: React.FC = () => {
   const { agendaId } = useParams<{ agendaId: string }>();
   const { user } = useAuth();
   const db = useDb((state) => state);
-  const { agendas, classes, students, teacherNotes, attendance, quizzes, attempts, materials, settings } = db;
+  const { classes, students, teacherNotes, attendance, quizzes, attempts, materials, settings } = db;
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const teacherName = db.teacherProfile?.name || 'Pengajar';
 
   const today = todayStr();
-  let currentAgenda =
-    agendas.find((a) => a.id === agendaId) ||
-    expandAgendasInRange(db, today, today).find((a) => a.id === agendaId);
-  let currentClass = currentAgenda
-    ? classes.find((c) => currentAgenda!.classIds.includes(c.id))
-    : null;
+  const resolved = resolveRoomSession(db, agendaId, today);
+  const currentAgenda = resolved?.agenda || null;
+  const resolvedClass = resolved?.cls || null;
 
-  if (!currentAgenda && agendaId?.startsWith('live-')) {
-    const classId = agendaId.replace('live-', '');
-    currentClass = classes.find((c) => c.id === classId) || classes[0];
-    if (currentClass) {
-      currentAgenda = {
-        id: agendaId,
-        type: 'live',
-        title: `Kelas ${currentClass.code}: ${currentClass.name}`,
-        date: today,
-        start: currentClass.recurrence?.start || '14:00',
-        end: currentClass.recurrence?.end || '16:00',
-        classIds: [currentClass.id],
-        participantIds: currentClass.studentIds,
-        meetingLink: currentClass.meetingLink,
-        topic: 'Sesi Pembelajaran Tatap Muka Online',
-        notes: 'Sesi terjadwal kelas bimbingan resmi',
-        attachments: [],
-        createdBy: teacherName,
-      };
-    }
-  }
-
-  const [previewFile, setPreviewFile] = useState<FileAttachment | null>(null);
-  const [activeSheet, setActiveSheet] = useState<MobileSheetType>('none');
-
-  const currentStudent = students.find(
-    (s) => (user?.studentId && s.id === user.studentId) || s.email.toLowerCase() === (user?.email || '').toLowerCase()
+  const sessionTiles = useMemo(
+    () => buildClassSessionTiles(db, resolvedClass, currentAgenda, today),
+    [db, resolvedClass, currentAgenda, today]
   );
 
-  const targetClassId = currentClass?.id || currentAgenda?.classIds?.[0] || '';
-  const resolvedClass = currentClass || classes.find((c) => c.id === targetClassId) || null;
-
-  const totalSessionsCount = resolvedClass?.progress?.total || 12;
+  const totalSessionsCount = Math.max(1, resolvedClass?.progress?.total || 12);
   const currentSessionIndex = Math.min(totalSessionsCount, Math.max(1, resolvedClass?.progress?.done || 1));
-  const [selectedSessionNum, setSelectedSessionNum] = useState<number>(currentSessionIndex);
 
-  const upcomingSessions = useMemo(() => {
-    if (!targetClassId) return [];
-    const startRange = toLocalDateStr(addDays(today, -14));
-    const endRange = toLocalDateStr(addDays(today, 45));
-    return getClassSessionsInRange(db, targetClassId, startRange, endRange);
-  }, [db, targetClassId, today]);
-
-  const sessionTiles = useMemo(() => {
-    const list: Array<{
-      num: number;
-      date: string;
-      start: string;
-      end: string;
-      title: string;
-      hasDot: boolean;
-    }> = [];
-
-    const startTime = resolvedClass?.recurrence?.start || currentAgenda?.start || '14:00';
-    const endTime = resolvedClass?.recurrence?.end || currentAgenda?.end || '16:00';
-
-    for (let i = 1; i <= totalSessionsCount; i++) {
-      const matched = upcomingSessions[i - 1];
-      const fallbackDate = toLocalDateStr(addDays(today, (i - currentSessionIndex) * 3));
-      const sessDate = matched?.date || (i === currentSessionIndex && currentAgenda ? currentAgenda.date : fallbackDate);
-      list.push({
-        num: i,
-        date: sessDate,
-        start: matched?.start || startTime,
-        end: matched?.end || endTime,
-        title:
-          i === currentSessionIndex && currentAgenda?.topic
-            ? currentAgenda.topic
-            : matched?.title || `Pertemuan ${i} · ${resolvedClass?.level || 'HSK'}`,
-        hasDot: i >= currentSessionIndex,
-      });
+  const initialSessionNum = useMemo(() => {
+    if (currentAgenda?.date) {
+      const matched = sessionTiles.find((s) => s.date === currentAgenda.date);
+      if (matched) return matched.num;
     }
-    return list;
-  }, [totalSessionsCount, upcomingSessions, today, currentSessionIndex, currentAgenda, resolvedClass]);
+    return currentSessionIndex;
+  }, [currentAgenda?.date, sessionTiles, currentSessionIndex]);
+
+  const [selectedSessionNum, setSelectedSessionNum] = useState<number>(initialSessionNum);
+  const [previewFile, setPreviewFile] = useState<FileAttachment | null>(null);
+  const [activeSheet, setActiveSheet] = useState<MobileSheetType>('none');
 
   const activeSessionTile = sessionTiles.find((s) => s.num === selectedSessionNum) || sessionTiles[0];
 
@@ -118,7 +61,7 @@ export const SiswaRuangKelasScreen: React.FC = () => {
       <div className="bg-surface p-8 rounded-xl border border-line text-center space-y-3">
         <h2 className="text-lg font-semibold text-ink">Sesi Kelas Tidak Ditemukan</h2>
         <p className="text-xs text-ink-muted">
-          Ruang perkuliahan yang dituju tidak aktif atau telah selesai.
+          Ruang perkuliahan yang dituju tidak aktif atau telah dihapus.
         </p>
         <button
           type="button"
@@ -130,6 +73,13 @@ export const SiswaRuangKelasScreen: React.FC = () => {
       </div>
     );
   }
+
+  const targetClassId = resolvedClass?.id || currentAgenda.classIds?.[0] || '';
+  const currentStudent = students.find(
+    (s) =>
+      (user?.studentId && s.id === user.studentId) ||
+      s.email.toLowerCase() === (user?.email || '').toLowerCase()
+  );
 
   const myTeacherNotes = teacherNotes.filter(
     (n) => currentStudent && n.studentId === currentStudent.id && n.visibleToStudent
@@ -183,18 +133,22 @@ export const SiswaRuangKelasScreen: React.FC = () => {
         (r) =>
           r.studentId === currentStudent.id &&
           r.classId === targetClassId &&
-          r.date === (activeSessionTile?.date || currentAgenda!.date) &&
+          r.date === (activeSessionTile?.date || currentAgenda.date) &&
           r.status === 'hadir'
       )
   );
 
+  const isCancelled = Boolean(currentAgenda.cancelled || resolvedClass?.cancelled);
+  const cancelReason = currentAgenda.cancelReason || resolvedClass?.cancelReason;
+
   const handleJoinRoom = () => {
-    const sessDate = activeSessionTile?.date || currentAgenda!.date;
+    if (isCancelled) return;
+    const sessDate = activeSessionTile?.date || currentAgenda.date;
     if (currentStudent && targetClassId) {
       dbActions.autoMarkRoomAttendance(
         currentStudent.id,
         targetClassId,
-        currentAgenda!.id,
+        currentAgenda.id,
         sessDate
       );
       showToast('Membuka sesi meeting dan kehadiran otomatis tercatat (Hadir).');
@@ -202,6 +156,40 @@ export const SiswaRuangKelasScreen: React.FC = () => {
       showToast('Membuka sesi perkuliahan.');
     }
   };
+
+  const quickActions: Array<{ id: MobileSheetType; label: string; icon: string }> = [
+    { id: 'gradebook', label: 'Gradebook', icon: 'grading' },
+    { id: 'attendance', label: 'Presensi', icon: 'event_available' },
+    { id: 'people', label: 'People', icon: 'groups' },
+    { id: 'more', label: 'More', icon: 'grid_view' },
+  ];
+
+  const sheetsNode = (
+    <SiswaRuangSheets
+      activeSheet={activeSheet}
+      onClose={() => setActiveSheet('none')}
+      onOpenSheet={(s) => setActiveSheet(s)}
+      currentAgenda={currentAgenda}
+      currentStudent={currentStudent}
+      classmates={classmates}
+      myTeacherNotes={myTeacherNotes}
+      attStats={attStats}
+      minThreshold={minThreshold}
+      myAttendanceRecords={myAttendanceRecords}
+      myAttemptsForClass={myAttemptsForClass}
+      gradebookAvg={gradebookAvg}
+      teacherName={teacherName}
+      onNavigate={(path) => navigate(path)}
+    />
+  );
+
+  const previewNode = (
+    <FilePreviewModal
+      isOpen={!!previewFile}
+      file={previewFile}
+      onClose={() => setPreviewFile(null)}
+    />
+  );
 
   if (isMobile) {
     return (
@@ -255,12 +243,7 @@ export const SiswaRuangKelasScreen: React.FC = () => {
 
         <div className="px-4 -mt-9 relative z-20">
           <div className="bg-surface rounded-xl border border-line py-3 px-2 grid grid-cols-4 gap-1 text-center">
-            {[
-              { id: 'forum' as MobileSheetType, label: 'Forum', icon: 'forum' },
-              { id: 'attendance' as MobileSheetType, label: 'Presensi', icon: 'event_available' },
-              { id: 'assessment' as MobileSheetType, label: 'Asesmen', icon: 'assignment' },
-              { id: 'more' as MobileSheetType, label: 'More', icon: 'grid_view' },
-            ].map((item) => (
+            {quickActions.map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -277,219 +260,137 @@ export const SiswaRuangKelasScreen: React.FC = () => {
         </div>
 
         <div className="bg-surface rounded-t-sheet -mt-4 pt-8 px-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-ink">Sesi Pertemuan</h2>
-            <span className="text-xs font-medium text-ink-muted tabular-nums">
-              {currentSessionIndex} / {totalSessionsCount} Bab
-            </span>
-          </div>
-
-          <SnapRow desktopGridClassName="" className="items-center gap-2.5 -mx-4 px-4" ariaLabel="Sesi Pertemuan">
-            {sessionTiles.map((tile) => {
-              const isSelected = tile.num === activeSessionTile?.num;
-              return (
-                <button
-                  key={tile.num}
-                  type="button"
-                  onClick={() => setSelectedSessionNum(tile.num)}
-                  className={`relative w-12 h-12 rounded-xl flex items-center justify-center text-base font-semibold shrink-0 snap-start transition-colors cursor-pointer tap-press tabular-nums ${
-                    isSelected
-                      ? 'bg-primary text-white'
-                      : 'bg-surface-muted text-ink-muted hover:bg-line'
-                  }`}
-                >
-                  <span>{tile.num}</span>
-                  {tile.hasDot && !isSelected && (
-                    <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-primary" />
-                  )}
-                </button>
-              );
-            })}
-          </SnapRow>
-
-          {activeSessionTile && (
-            <div className="rounded-xl bg-primary text-white p-4 sm:p-5 space-y-3.5">
-              <h3 className="text-base font-semibold leading-snug">{activeSessionTile.title}</h3>
-
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <p className="text-xs font-medium text-white/80">Mulai</p>
-                  <p className="font-semibold mt-0.5">
-                    {formatDateID(activeSessionTile.date, { withDayName: false, shortMonth: true })}
-                  </p>
-                  <p className="tabular-nums text-white/95">{activeSessionTile.start} WIB</p>
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-white/80">Selesai</p>
-                  <p className="font-semibold mt-0.5">
-                    {formatDateID(activeSessionTile.date, { withDayName: false, shortMonth: true })}
-                  </p>
-                  <p className="tabular-nums text-white/95">{activeSessionTile.end} WIB</p>
-                </div>
-              </div>
-
-              <div className="text-xs">
-                <p className="text-xs font-medium text-white/80">Mode Kelas</p>
-                <p className="font-semibold mt-0.5">
-                  {currentAgenda.meetingLink ? 'Kelas Online · Interaktif' : 'Tatap Muka (F2F)'}
-                </p>
-              </div>
-
-              <div className="border-t border-white/25 pt-3 space-y-2.5">
-                <p className="text-xs font-medium text-white/95">Aktivitas di sesi ini</p>
-
-                <a
-                  href={currentAgenda.meetingLink || '#'}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={handleJoinRoom}
-                  className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-surface/15 hover:bg-surface/20 transition-colors cursor-pointer tap-press"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-lg bg-surface text-primary flex items-center justify-center shrink-0">
-                      <span className="material-symbols-outlined text-[20px]">
-                        {isMarkedPresentToday ? 'verified' : 'videocam'}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-white truncate">
-                        {isMarkedPresentToday ? 'Hadir Tercatat · Buka Ruang Live' : 'Masuk Ruang Live & Catat Hadir'}
-                      </p>
-                      <p className="text-xs text-white/80 tabular-nums">1j 40m · {teacherName}</p>
-                    </div>
-                  </div>
-                  <span className="w-7 h-7 rounded-full bg-surface/25 text-white flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
-                  </span>
-                </a>
-
-                {currentAgenda.attachments && currentAgenda.attachments.length > 0 && (
-                  <div className="space-y-1.5">
-                    {currentAgenda.attachments.map((file) => (
-                      <button
-                        key={file.id}
-                        type="button"
-                        onClick={() => setPreviewFile(file)}
-                        className="w-full min-h-[44px] flex items-center justify-between gap-2 p-2.5 rounded-lg bg-surface/10 hover:bg-surface/20 text-left text-xs cursor-pointer tap-press"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="material-symbols-outlined text-[16px] text-white shrink-0">picture_as_pdf</span>
-                          <span className="font-medium text-white truncate">{file.name}</span>
-                        </div>
-                        <span className="text-xs font-medium text-white/90 shrink-0">Buka</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {myClassMaterials.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => navigate('/siswa/materi')}
-                    className="w-full min-h-[44px] flex items-center justify-between gap-2 p-2.5 rounded-lg bg-surface/10 hover:bg-surface/20 text-left text-xs cursor-pointer tap-press"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="material-symbols-outlined text-[16px] text-white shrink-0">menu_book</span>
-                      <span className="font-medium text-white truncate">
-                        Modul Kelas ({myClassMaterials.length} Materi HSK)
-                      </span>
-                    </div>
-                    <span className="material-symbols-outlined text-[16px] text-white shrink-0">chevron_right</span>
-                  </button>
-                )}
-              </div>
+          {isCancelled && (
+            <div className="p-3.5 rounded-xl bg-danger-soft border border-danger/30 text-xs text-danger">
+              Sesi/kelas ini sedang dibatalkan oleh pengajar{cancelReason ? `: ${cancelReason}` : '.'}
             </div>
           )}
+
+          <RuangSessionSection
+            role="siswa"
+            resolvedClass={resolvedClass}
+            currentAgenda={currentAgenda}
+            sessionTiles={sessionTiles}
+            activeSessionTile={activeSessionTile}
+            selectedSessionNum={selectedSessionNum}
+            currentSessionIndex={currentSessionIndex}
+            totalSessionsCount={totalSessionsCount}
+            classMaterials={myClassMaterials}
+            teacherName={teacherName}
+            isMarkedPresentToday={isMarkedPresentToday}
+            onSelectSessionNum={setSelectedSessionNum}
+            onJoinRoom={handleJoinRoom}
+            onPreviewFile={setPreviewFile}
+            onOpenLibrary={() => navigate('/siswa/materi')}
+          />
         </div>
 
-        <SiswaRuangSheets
-          activeSheet={activeSheet}
-          onClose={() => setActiveSheet('none')}
-          onOpenSheet={(s) => setActiveSheet(s)}
-          currentAgenda={currentAgenda}
-          currentStudent={currentStudent}
-          classmates={classmates}
-          myTeacherNotes={myTeacherNotes}
-          attStats={attStats}
-          minThreshold={minThreshold}
-          myAttendanceRecords={myAttendanceRecords}
-          myAttemptsForClass={myAttemptsForClass}
-          myMaterialsCount={myClassMaterials.length}
-          gradebookAvg={gradebookAvg}
-          teacherName={teacherName}
-          onNavigate={(path) => navigate(path)}
-        />
-
-        <FilePreviewModal
-          isOpen={!!previewFile}
-          file={previewFile}
-          onClose={() => setPreviewFile(null)}
-        />
+        {sheetsNode}
+        {previewNode}
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-8">
       <div className="bg-primary rounded-xl p-6 sm:p-8 text-white">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="px-3 py-1 rounded-full bg-surface/20 text-xs font-medium">
-                Ruang kelas live mahasiswa
+              <span className="text-xs font-medium text-white/85">
+                {resolvedClass?.code || 'HSK Live'} · {resolvedClass?.level || 'Mandarin'}
               </span>
-              {isMarkedPresentToday && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface text-success text-xs font-semibold">
-                  <span className="material-symbols-outlined text-[16px]">check_circle</span>
-                  Hadir Tercatat
-                </span>
+              {isMarkedPresentToday && !isCancelled && (
+                <Badge tone="success" dot>Hadir Tercatat</Badge>
               )}
+              {isCancelled && <Badge tone="danger" dot>Dibatalkan</Badge>}
             </div>
-            <h1 className="text-[22px] font-semibold tracking-tight">{currentAgenda.title}</h1>
+            <h1 className="text-[22px] font-semibold tracking-tight">
+              {resolvedClass?.name || currentAgenda.title}
+            </h1>
             <p className="text-white/85 text-xs tabular-nums">
               Jadwal: {currentAgenda.date} · {currentAgenda.start} - {currentAgenda.end} WIB · Pengajar:{' '}
               {teacherName}
             </p>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0 w-full lg:w-auto">
-            <a
-              href={currentAgenda.meetingLink || '#'}
-              target="_blank"
-              rel="noreferrer"
-              onClick={handleJoinRoom}
-              className="w-full lg:w-auto min-h-[44px] px-5 py-3 bg-surface text-primary hover:bg-primary-soft font-semibold text-sm rounded-lg flex items-center justify-center gap-2 transition-colors tap-press"
-            >
-              <span className="material-symbols-outlined text-[18px]">videocam</span>
-              <span>Masuk Ruang Live Perkuliahan</span>
-            </a>
-          </div>
+          {!isCancelled && (
+            <div className="flex items-center gap-3 shrink-0 w-full lg:w-auto">
+              <a
+                href={currentAgenda.meetingLink || '#'}
+                target={currentAgenda.meetingLink ? '_blank' : undefined}
+                rel="noreferrer"
+                onClick={(e) => {
+                  if (!currentAgenda.meetingLink) e.preventDefault();
+                  handleJoinRoom();
+                }}
+                className="w-full lg:w-auto min-h-[44px] px-5 py-3 bg-surface text-primary hover:bg-primary-soft font-semibold text-sm rounded-lg flex items-center justify-center gap-2 transition-colors tap-press"
+              >
+                <span className="material-symbols-outlined text-[18px]">videocam</span>
+                <span>Masuk Ruang Live Perkuliahan</span>
+              </a>
+            </div>
+          )}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
-          <div className="bg-surface rounded-xl p-6 border border-line space-y-3 text-sm">
-            <h3 className="font-semibold text-base text-ink">Topik Perkuliahan Hari Ini</h3>
-            <p className="text-ink-muted leading-relaxed bg-canvas p-4 rounded-xl border border-line text-sm">
-              {currentAgenda.topic || 'Pembahasan materi silabus dan latihan soal interaktif.'}
-            </p>
-            {currentAgenda.notes && (
-              <p className="text-ink-muted text-xs">Catatan Laoshi: &ldquo;{currentAgenda.notes}&rdquo;</p>
-            )}
-          </div>
+      {isCancelled && (
+        <div className="p-4 rounded-xl bg-danger-soft border border-danger/30 text-sm text-danger">
+          Sesi atau kelas ini sedang dibatalkan{cancelReason ? `: ${cancelReason}` : '.'}
+        </div>
+      )}
 
-          <div className="bg-surface rounded-xl p-6 border border-line space-y-4">
-            <div className="flex items-center justify-between border-b border-line pb-4">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {quickActions.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setActiveSheet(item.id)}
+            className="bg-surface rounded-xl border border-line p-4 flex items-center gap-3 hover:border-primary/60 cursor-pointer tap-press text-left"
+          >
+            <span className="w-10 h-10 rounded-full bg-primary text-white flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-[20px]">{item.icon}</span>
+            </span>
+            <span className="text-sm font-semibold text-ink">{item.label}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+        <div className="lg:col-span-2 space-y-6">
+          <Card padding="md">
+            <RuangSessionSection
+              role="siswa"
+              resolvedClass={resolvedClass}
+              currentAgenda={currentAgenda}
+              sessionTiles={sessionTiles}
+              activeSessionTile={activeSessionTile}
+              selectedSessionNum={selectedSessionNum}
+              currentSessionIndex={currentSessionIndex}
+              totalSessionsCount={totalSessionsCount}
+              classMaterials={myClassMaterials}
+              teacherName={teacherName}
+              isMarkedPresentToday={isMarkedPresentToday}
+              onSelectSessionNum={setSelectedSessionNum}
+              onJoinRoom={handleJoinRoom}
+              onPreviewFile={setPreviewFile}
+              onOpenLibrary={() => navigate('/siswa/materi')}
+            />
+          </Card>
+
+          <Card padding="md" className="space-y-4">
+            <div className="flex items-center justify-between border-b border-line pb-3">
               <div>
                 <h3 className="font-semibold text-base text-ink">
-                  Teman Sekelas ({classmates.length} Mahasiswa)
+                  People · Teman Sekelas ({classmates.length})
                 </h3>
-                <p className="text-xs text-ink-muted">Rekan belajar dalam sesi perkuliahan ini</p>
+                <p className="text-xs text-ink-muted">Rekan belajar dalam kelas ini</p>
               </div>
+              <Button variant="secondary" size="sm" onClick={() => setActiveSheet('gradebook')}>
+                Lihat Gradebook
+              </Button>
             </div>
-
-            <ScrollArea maxHeight="320px" restoreKey={`ruang-classmates-${agendaId || 'default'}`} ariaLabel="Daftar teman sekelas">
+            <ScrollArea maxHeight="280px" restoreKey={`ruang-classmates-${agendaId || 'default'}`} ariaLabel="Daftar teman sekelas">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pr-1">
                 {classmates.map((st) => (
                   <div
@@ -506,30 +407,11 @@ export const SiswaRuangKelasScreen: React.FC = () => {
                 ))}
               </div>
             </ScrollArea>
-          </div>
-
-          {myTeacherNotes.length > 0 && (
-            <div className="bg-warning-soft border border-warning-border rounded-xl p-6 space-y-3">
-              <div className="flex items-center gap-2 text-ink font-semibold text-sm">
-                <span className="material-symbols-outlined text-[18px] text-warning">school</span>
-                <span>Catatan Khusus Pengajar Untuk Anda</span>
-              </div>
-              <div className="space-y-2">
-                {myTeacherNotes.map((n) => (
-                  <p
-                    key={n.id}
-                    className="text-xs text-ink bg-surface p-3 rounded-lg border border-warning-border"
-                  >
-                    &ldquo;{n.body}&rdquo;
-                  </p>
-                ))}
-              </div>
-            </div>
-          )}
+          </Card>
         </div>
 
         <div className="space-y-6">
-          <div className="bg-surface rounded-xl p-6 border border-line space-y-4">
+          <Card padding="md" className="space-y-4">
             <div className="flex items-center gap-3">
               <Avatar name={teacherName} size="lg" variant="terracotta" />
               <div>
@@ -545,43 +427,28 @@ export const SiswaRuangKelasScreen: React.FC = () => {
             {db.teacherProfile?.bio && (
               <p className="text-xs text-ink-muted leading-relaxed">{db.teacherProfile.bio}</p>
             )}
-          </div>
+          </Card>
 
-          <div className="bg-surface rounded-xl p-6 border border-line space-y-3">
-            <h4 className="font-semibold text-base text-ink">Materi &amp; Modul Sesi Ini</h4>
-            {currentAgenda.attachments && currentAgenda.attachments.length > 0 ? (
-              <div className="space-y-2">
-                {currentAgenda.attachments.map((file) => (
-                  <div
-                    key={file.id}
-                    className="p-3 rounded-lg bg-canvas border border-line flex items-center justify-between text-xs"
-                  >
-                    <div className="flex items-center gap-2 truncate">
-                      <span className="material-symbols-outlined text-[18px] text-primary">picture_as_pdf</span>
-                      <span className="font-medium text-ink truncate">{file.name}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewFile(file)}
-                      className="min-h-[40px] px-3 py-1.5 rounded-lg bg-surface border border-line text-primary font-medium text-xs hover:bg-primary-soft cursor-pointer shrink-0 tap-press"
-                    >
-                      Buka
-                    </button>
-                  </div>
-                ))}
+          <Card padding="md" className="space-y-3">
+            <h4 className="font-semibold text-base text-ink">Ringkasan Gradebook &amp; Presensi</h4>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="p-3 rounded-xl bg-canvas border border-line">
+                <p className="text-xs text-ink-muted">Rata-rata</p>
+                <p className="text-lg font-semibold text-primary tabular-nums">
+                  {gradebookAvg !== null ? `${gradebookAvg}%` : '-'}
+                </p>
               </div>
-            ) : (
-              <p className="text-xs text-ink-muted">Tidak ada berkas PDF tambahan untuk sesi ini.</p>
-            )}
-          </div>
+              <div className="p-3 rounded-xl bg-canvas border border-line">
+                <p className="text-xs text-ink-muted">Kehadiran</p>
+                <p className="text-lg font-semibold text-success tabular-nums">{attStats.percentage}%</p>
+              </div>
+            </div>
+          </Card>
         </div>
       </div>
 
-      <FilePreviewModal
-        isOpen={!!previewFile}
-        file={previewFile}
-        onClose={() => setPreviewFile(null)}
-      />
+      {sheetsNode}
+      {previewNode}
     </div>
   );
 };

@@ -10,16 +10,15 @@ import {
 import { Avatar } from '../Branding';
 import { BottomSheet } from '../mobile/BottomSheet';
 import { formatDateID } from '../../lib/date';
-import { ClassForumPanel } from './ClassForumPanel';
 
 export type MobileSheetType =
   | 'none'
-  | 'forum'
+  | 'gradebook'
   | 'attendance'
-  | 'assessment'
-  | 'more'
   | 'people'
-  | 'gradebook';
+  | 'more'
+  | 'assessment'
+  | 'notes';
 
 interface SiswaRuangSheetsProps {
   activeSheet: MobileSheetType;
@@ -33,7 +32,6 @@ interface SiswaRuangSheetsProps {
   minThreshold: number;
   myAttendanceRecords: AttendanceRecord[];
   myAttemptsForClass: Array<{ quiz: QuizEntity; attempt?: AttemptEntity }>;
-  myMaterialsCount: number;
   gradebookAvg: number | null;
   teacherName?: string;
   onNavigate: (path: string) => void;
@@ -51,65 +49,12 @@ export const SiswaRuangSheets: React.FC<SiswaRuangSheetsProps> = ({
   minThreshold,
   myAttendanceRecords,
   myAttemptsForClass,
-  myMaterialsCount,
   gradebookAvg,
   teacherName = 'Pengajar',
   onNavigate,
 }) => {
   return (
     <>
-      <BottomSheet
-        isOpen={activeSheet === 'forum'}
-        onClose={onClose}
-        title="Forum & Catatan Pengajar"
-      >
-        <div className="space-y-3">
-          {currentAgenda.notes && (
-            <div className="p-3.5 rounded-xl bg-primary-soft border border-primary-border space-y-1">
-              <p className="text-xs font-semibold text-primary">Arahan Sesi Laoshi</p>
-              <p className="text-xs text-ink leading-relaxed">{currentAgenda.notes}</p>
-            </div>
-          )}
-
-          {myTeacherNotes.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-xs font-semibold text-ink">Catatan Evaluasi Untuk Anda</p>
-              {myTeacherNotes.map((n) => (
-                <div key={n.id} className="p-3 rounded-xl bg-canvas border border-line space-y-1">
-                  <span className="text-xs font-medium text-primary">
-                    {n.category} · {n.createdAt}
-                  </span>
-                  <p className="text-xs text-ink leading-relaxed">&ldquo;{n.body}&rdquo;</p>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="pt-2 border-t border-line space-y-2">
-            <p className="text-xs font-semibold text-ink">Forum Diskusi Kelas</p>
-            <ClassForumPanel
-              classId={currentAgenda.classIds[0] || ''}
-              agendaId={currentAgenda.id}
-              viewerId={currentStudent?.id || ''}
-              viewerName={currentStudent?.name || 'Siswa'}
-              viewerRole="siswa"
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onNavigate('/siswa/chat');
-            }}
-            className="w-full min-h-[44px] py-2.5 rounded-lg bg-primary text-white text-sm font-medium flex items-center justify-center gap-2 cursor-pointer tap-press"
-          >
-            <span className="material-symbols-outlined text-[18px]">chat</span>
-            <span>Diskusi di Chat Laoshi</span>
-          </button>
-        </div>
-      </BottomSheet>
-
       <BottomSheet
         isOpen={activeSheet === 'attendance'}
         onClose={onClose}
@@ -210,6 +155,51 @@ export const SiswaRuangSheets: React.FC<SiswaRuangSheetsProps> = ({
       </BottomSheet>
 
       <BottomSheet
+        isOpen={activeSheet === 'notes'}
+        onClose={onClose}
+        title="Catatan & Arahan Pengajar"
+      >
+        <div className="space-y-3">
+          {currentAgenda.notes && (
+            <div className="p-3.5 rounded-xl bg-primary-soft border border-primary-border space-y-1">
+              <p className="text-xs font-semibold text-primary">Arahan Sesi Pengajar</p>
+              <p className="text-xs text-ink leading-relaxed">{currentAgenda.notes}</p>
+            </div>
+          )}
+
+          {myTeacherNotes.length > 0 ? (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-ink">Catatan Evaluasi Untuk Anda</p>
+              {myTeacherNotes.map((n) => (
+                <div key={n.id} className="p-3 rounded-xl bg-canvas border border-line space-y-1">
+                  <span className="text-xs font-medium text-primary">
+                    {n.category} · {n.createdAt}
+                  </span>
+                  <p className="text-xs text-ink leading-relaxed">&ldquo;{n.body}&rdquo;</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-ink-muted text-center py-3">
+              Belum ada catatan evaluasi pribadi dari pengajar.
+            </p>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onNavigate('/siswa/chat');
+            }}
+            className="w-full min-h-[44px] py-2.5 rounded-lg bg-primary text-white text-sm font-medium flex items-center justify-center gap-2 cursor-pointer tap-press"
+          >
+            <span className="material-symbols-outlined text-[18px]">chat</span>
+            <span>Chat dengan Pengajar</span>
+          </button>
+        </div>
+      </BottomSheet>
+
+      <BottomSheet
         isOpen={activeSheet === 'more'}
         onClose={onClose}
         title="Menu Kelas Lainnya"
@@ -217,16 +207,18 @@ export const SiswaRuangSheets: React.FC<SiswaRuangSheetsProps> = ({
         <div className="divide-y divide-line rounded-xl border border-line overflow-hidden bg-surface">
           <button
             type="button"
-            onClick={() => onOpenSheet('people')}
+            onClick={() => onOpenSheet('assessment')}
             className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between text-left hover:bg-canvas cursor-pointer tap-press"
           >
             <div className="flex items-center gap-3">
               <span className="w-10 h-10 rounded-lg bg-primary-soft text-primary flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-[20px]">groups</span>
+                <span className="material-symbols-outlined text-[20px]">assignment</span>
               </span>
               <div>
-                <p className="text-sm font-medium text-ink">People</p>
-                <p className="text-xs text-ink-muted">Pengajar &amp; {classmates.length} teman sekelas</p>
+                <p className="text-sm font-medium text-ink">Asesmen &amp; Kuis</p>
+                <p className="text-xs text-ink-muted">
+                  {myAttemptsForClass.length} kuis &amp; tugas evaluasi kelas
+                </p>
               </div>
             </div>
             <span className="material-symbols-outlined text-[18px] text-ink-subtle">chevron_right</span>
@@ -234,18 +226,16 @@ export const SiswaRuangSheets: React.FC<SiswaRuangSheetsProps> = ({
 
           <button
             type="button"
-            onClick={() => onOpenSheet('gradebook')}
+            onClick={() => onOpenSheet('notes')}
             className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between text-left hover:bg-canvas cursor-pointer tap-press"
           >
             <div className="flex items-center gap-3">
               <span className="w-10 h-10 rounded-lg bg-primary-soft text-primary flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-[20px]">grading</span>
+                <span className="material-symbols-outlined text-[20px]">school</span>
               </span>
               <div>
-                <p className="text-sm font-medium text-ink">Gradebook</p>
-                <p className="text-xs text-ink-muted">
-                  {gradebookAvg !== null ? `Rata-rata nilai ${gradebookAvg}%` : 'Rekap nilai kuis & evaluasi'}
-                </p>
+                <p className="text-sm font-medium text-ink">Catatan Pengajar</p>
+                <p className="text-xs text-ink-muted">Arahan sesi &amp; catatan evaluasi Anda</p>
               </div>
             </div>
             <span className="material-symbols-outlined text-[18px] text-ink-subtle">chevron_right</span>
@@ -255,17 +245,17 @@ export const SiswaRuangSheets: React.FC<SiswaRuangSheetsProps> = ({
             type="button"
             onClick={() => {
               onClose();
-              onNavigate('/siswa/materi');
+              onNavigate('/siswa/chat');
             }}
             className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between text-left hover:bg-canvas cursor-pointer tap-press"
           >
             <div className="flex items-center gap-3">
               <span className="w-10 h-10 rounded-lg bg-primary-soft text-primary flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-[20px]">menu_book</span>
+                <span className="material-symbols-outlined text-[20px]">chat</span>
               </span>
               <div>
-                <p className="text-sm font-medium text-ink">Pustaka Materi</p>
-                <p className="text-xs text-ink-muted">{myMaterialsCount} modul pembelajaran</p>
+                <p className="text-sm font-medium text-ink">Chat Pengajar</p>
+                <p className="text-xs text-ink-muted">Konsultasi langsung dengan {teacherName}</p>
               </div>
             </div>
             <span className="material-symbols-outlined text-[18px] text-ink-subtle">chevron_right</span>

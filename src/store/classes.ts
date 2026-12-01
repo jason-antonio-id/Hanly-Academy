@@ -177,6 +177,96 @@ export function saveClass(classData: Omit<ClassEntity, 'id'> & { id?: string }):
   return saved;
 }
 
+export function cancelClass(classId: string, reason?: string): ClassEntity | null {
+  const db = getDbSnapshot();
+  const target = db.classes.find((c) => c.id === classId);
+  if (!target) return null;
+
+  const nowStr = nowDateTimeStr();
+  const cleanReason = (reason || '').trim();
+  const updated: ClassEntity = {
+    ...target,
+    cancelled: true,
+    cancelReason: cleanReason || undefined,
+    cancelledAt: nowStr,
+  };
+  const classes = db.classes.map((c) => (c.id === classId ? updated : c));
+  const teacherName = db.teacherProfile?.name || 'Pengajar Kelas';
+  const notifications = [...db.notifications];
+
+  if (updated.studentIds.length > 0) {
+    notifications.unshift({
+      id: createUniqueId('notif'),
+      audience: { role: 'siswa', classIds: [updated.id] },
+      title: `Kelas Dibatalkan: ${updated.code}`,
+      body: cleanReason
+        ? `Kelas ${updated.name} dibatalkan oleh ${teacherName}. Alasan: ${cleanReason}`
+        : `Kelas ${updated.name} dibatalkan sementara oleh ${teacherName}.`,
+      bodyHtml: `<p>Kelas <strong>${updated.code} - ${updated.name}</strong> telah dibatalkan oleh ${teacherName}.</p>${
+        cleanReason ? `<p>Alasan: ${cleanReason}</p>` : ''
+      }`,
+      sender: {
+        name: teacherName,
+        role: db.teacherProfile?.titleRole || 'Pengajar',
+      },
+      meta: [
+        { label: 'Kelas', value: `${updated.code} (${updated.level})` },
+        ...(cleanReason ? [{ label: 'Alasan', value: cleanReason }] : []),
+      ],
+      actions: [{ label: 'Lihat Kelas', link: '/siswa/kelas' }],
+      type: 'kelas',
+      link: '/siswa/kelas',
+      relatedType: 'class',
+      relatedId: updated.id,
+      createdAt: nowStr,
+      readBy: [],
+    });
+  }
+
+  persistDb({ ...db, classes, notifications });
+  return updated;
+}
+
+export function restoreClass(classId: string): ClassEntity | null {
+  const db = getDbSnapshot();
+  const target = db.classes.find((c) => c.id === classId);
+  if (!target) return null;
+
+  const nowStr = nowDateTimeStr();
+  const updated: ClassEntity = {
+    ...target,
+    cancelled: false,
+    cancelReason: undefined,
+    cancelledAt: undefined,
+  };
+  const classes = db.classes.map((c) => (c.id === classId ? updated : c));
+  const teacherName = db.teacherProfile?.name || 'Pengajar Kelas';
+  const notifications = [...db.notifications];
+
+  if (updated.studentIds.length > 0) {
+    notifications.unshift({
+      id: createUniqueId('notif'),
+      audience: { role: 'siswa', classIds: [updated.id] },
+      title: `Kelas Diaktifkan Kembali: ${updated.code}`,
+      body: `Kelas ${updated.name} kembali berjalan sesuai jadwal bersama ${teacherName}.`,
+      sender: {
+        name: teacherName,
+        role: db.teacherProfile?.titleRole || 'Pengajar',
+      },
+      actions: [{ label: 'Lihat Kelas', link: '/siswa/kelas' }],
+      type: 'kelas',
+      link: '/siswa/kelas',
+      relatedType: 'class',
+      relatedId: updated.id,
+      createdAt: nowStr,
+      readBy: [],
+    });
+  }
+
+  persistDb({ ...db, classes, notifications });
+  return updated;
+}
+
 export function deleteClass(classId: string) {
   const db = getDbSnapshot();
   const classes = db.classes.filter((c) => c.id !== classId);

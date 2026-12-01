@@ -51,6 +51,8 @@ export const dbActions = {
   updateTeacherProfile: classesMod.updateTeacherProfile,
   updateAppSettings: classesMod.updateAppSettings,
   saveClass: classesMod.saveClass,
+  cancelClass: classesMod.cancelClass,
+  restoreClass: classesMod.restoreClass,
   deleteClass: classesMod.deleteClass,
   saveAgenda: agendasMod.saveAgenda,
   cancelAgenda: agendasMod.cancelAgenda,

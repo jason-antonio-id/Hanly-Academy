@@ -70,7 +70,7 @@ async function performUpload(entry: PendingUploadEntry, blob: Blob): Promise<voi
     throw new Error(error.message || 'Gagal mengunggah berkas ke penyimpanan.');
   }
 
-  await supabase.from('files').upsert(
+  const { error: fileMetaErr } = await supabase.from('files').upsert(
     {
       owner_id: entry.ownerId,
       class_id: entry.classId && isUuid(entry.classId) ? entry.classId : null,
@@ -82,6 +82,35 @@ async function performUpload(entry: PendingUploadEntry, blob: Blob): Promise<voi
     },
     { onConflict: 'bucket,object_path' }
   );
+  if (fileMetaErr) {
+    console.warn('File metadata upsert note:', fileMetaErr.message);
+  }
+}
+
+/**
+ * Ensures uploaded attachments in `public.files` have a valid `class_id` set so
+ * enrolled students immediately satisfy storage & metadata RLS policies.
+ */
+export async function linkFilesToClasses(
+  attachments: Array<{ blobKey?: string }> | undefined,
+  classIds: string[] | undefined
+): Promise<void> {
+  if (!isSupabaseConfigured || !supabase || !isOnlineNow()) return;
+  if (!attachments || attachments.length === 0) return;
+  const primaryClassId = (classIds || []).find((cid) => isUuid(cid));
+  if (!primaryClassId) return;
+
+  for (const att of attachments) {
+    if (!att.blobKey) continue;
+    const { bucket, objectPath } = parseBucketAndPath(att.blobKey, 'materials');
+    if (!objectPath.includes('/')) continue;
+    await supabase
+      .from('files')
+      .update({ class_id: primaryClassId })
+      .eq('bucket', bucket)
+      .eq('object_path', objectPath)
+      .then(() => undefined, () => undefined);
+  }
 }
 
 export async function uploadPrivateFile(options: {
@@ -194,6 +223,8 @@ export async function downloadPrivateFileBlob(
   const localBlob = await getBlob(blobKey).catch(() => null);
   if (localBlob) return localBlob;
 
+  const isRemotePath = blobKey.includes(':') || blobKey.includes('/');
+
   if (isSupabaseConfigured && supabase && isOnlineNow()) {
     const { bucket, objectPath } = parseBucketAndPath(blobKey, fallbackBucket);
     if (objectPath.includes('/')) {
@@ -202,10 +233,23 @@ export async function downloadPrivateFileBlob(
         await putBlob(blobKey, data, fallbackName).catch(() => {});
         return data;
       }
+
+      const signedUrl = await resolveSignedFileUrl(blobKey, fallbackBucket).catch(() => null);
+      if (signedUrl && typeof fetch !== 'undefined') {
+        try {
+          const resp = await fetch(signedUrl);
+          if (resp.ok) {
+            const downloaded = await resp.blob();
+            await putBlob(blobKey, downloaded, fallbackName).catch(() => {});
+            return downloaded;
+          }
+        } catch {}
+      }
     }
   }
 
-  if (fallbackName.toLowerCase().endsWith('.pdf')) {
+  // Only generate local fallback PDF for standalone non-remote keys, never mask missing remote uploads
+  if (!isRemotePath && fallbackName.toLowerCase().endsWith('.pdf')) {
     return getOrCreatePdfBlob(blobKey, fallbackName).catch(() => null);
   }
   return null;

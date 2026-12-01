@@ -9,7 +9,7 @@ import {
   StudentEntity,
   TargetSpec,
 } from './types';
-import { toLocalDateStr, parseLocalDate, todayStr } from '../lib/date';
+import { toLocalDateStr, parseLocalDate, todayStr, addDays } from '../lib/date';
 import { dedupeById } from '../lib/id';
 
 /**
@@ -173,7 +173,8 @@ export function expandAgendasInRange(
       const dayOfWeek = cursor.getDay();
 
       db.classes.forEach((cls: ClassEntity) => {
-        if (cls.status !== 'aktif') return;
+        if (cls.status !== 'aktif' || cls.cancelled) return;
+        if (cls.recurrence?.startDate && dStr < cls.recurrence.startDate) return;
         if (cls.recurrence?.until && dStr > cls.recurrence.until) return;
         if (cls.recurrence?.days?.includes(dayOfWeek)) {
           const recId = `rec-${cls.id}-${dStr}`;
@@ -348,4 +349,193 @@ export function pickDefaultSessionDate(
     return pastOrToday[pastOrToday.length - 1].date;
   }
   return sessions[0].date;
+}
+
+export interface RoomSessionResolution {
+  agenda: AgendaEntity;
+  cls: ClassEntity | null;
+}
+
+/**
+ * Resolves a Ruang Kelas route param (`agendaId`, `rec-<classId>-<YYYY-MM-DD>`, or `live-<classId>`)
+ * across direct agendas, arbitrary calendar dates, and class live entries so both Guru and Siswa
+ * never hit "Sesi Kelas Tidak Ditemukan" when entering from Calendar or Kelas screens.
+ */
+export function resolveRoomSession(
+  db: Pick<HanlyDatabase, 'agendas' | 'classes' | 'teacherProfile'>,
+  rawAgendaId?: string,
+  referenceToday: string = todayStr()
+): RoomSessionResolution | null {
+  if (!rawAgendaId) return null;
+
+  const teacherName = db.teacherProfile?.name || 'Pengajar';
+  const strippedLive = rawAgendaId.startsWith('live-') ? rawAgendaId.slice(5) : rawAgendaId;
+
+  const direct = db.agendas.find(
+    (a) => a.id === rawAgendaId || a.id === strippedLive
+  );
+  if (direct) {
+    const cls = db.classes.find((c) => direct.classIds.includes(c.id)) || null;
+    return { agenda: direct, cls };
+  }
+
+  const recMatch = /^rec-(.+)-(\d{4}-\d{2}-\d{2})$/.exec(rawAgendaId);
+  if (recMatch) {
+    const [, classId, dateStr] = recMatch;
+    const expanded = expandAgendasInRange(db, dateStr, dateStr).find(
+      (a) => a.id === rawAgendaId
+    );
+    const cls = db.classes.find((c) => c.id === classId) || null;
+    if (expanded) {
+      return { agenda: expanded, cls };
+    }
+    const existingForDay = db.agendas.find(
+      (a) => a.date === dateStr && a.classIds.includes(classId)
+    );
+    if (existingForDay) {
+      return { agenda: existingForDay, cls };
+    }
+    if (cls) {
+      return {
+        agenda: {
+          id: rawAgendaId,
+          type: 'live',
+          title: `Kelas ${cls.code}: ${cls.name}`,
+          date: dateStr,
+          start: cls.recurrence?.start || '14:00',
+          end: cls.recurrence?.end || '16:00',
+          classIds: [cls.id],
+          participantIds: [...cls.studentIds],
+          target: { mode: 'classes', classIds: [cls.id], studentIds: [] },
+          meetingLink: cls.meetingLink,
+          topic: 'Sesi Pembelajaran Tatap Muka Terjadwal',
+          notes: cls.cancelReason
+            ? `Catatan kelas: ${cls.cancelReason}`
+            : 'Pertemuan reguler sesuai kurikulum silabus HSK',
+          attachments: [],
+          createdBy: teacherName,
+          cancelled: Boolean(cls.cancelled),
+          cancelReason: cls.cancelReason,
+        },
+        cls,
+      };
+    }
+  }
+
+  if (rawAgendaId.startsWith('live-')) {
+    const classId = rawAgendaId.slice(5);
+    const cls = db.classes.find((c) => c.id === classId) || null;
+    if (!cls) return null;
+
+    const rangeStart = cls.recurrence?.startDate || toLocalDateStr(addDays(referenceToday, -14));
+    const rangeEnd = cls.recurrence?.until || toLocalDateStr(addDays(referenceToday, 45));
+    const sessions = getClassSessionsInRange(db, cls.id, rangeStart, rangeEnd);
+    const pickedDate =
+      pickDefaultSessionDate(sessions, referenceToday, referenceToday) ||
+      cls.recurrence?.startDate ||
+      referenceToday;
+
+    const matchingDirect = db.agendas.find(
+      (a) => !a.cancelled && a.classIds.includes(cls.id) && a.date === pickedDate
+    );
+    if (matchingDirect) {
+      return { agenda: matchingDirect, cls };
+    }
+
+    const pickedSession = sessions.find((s) => s.date === pickedDate);
+    return {
+      agenda: {
+        id: rawAgendaId,
+        type: 'live',
+        title: `Kelas ${cls.code}: ${cls.name}`,
+        date: pickedDate,
+        start: pickedSession?.start || cls.recurrence?.start || '14:00',
+        end: pickedSession?.end || cls.recurrence?.end || '16:00',
+        classIds: [cls.id],
+        participantIds: [...cls.studentIds],
+        target: { mode: 'classes', classIds: [cls.id], studentIds: [] },
+        meetingLink: cls.meetingLink,
+        topic: 'Sesi Pembelajaran Tatap Muka Online',
+        notes: 'Sesi terjadwal kelas bimbingan resmi',
+        attachments: [],
+        createdBy: teacherName,
+        cancelled: Boolean(cls.cancelled),
+        cancelReason: cls.cancelReason,
+      },
+      cls,
+    };
+  }
+
+  return null;
+}
+
+export interface SessionTileItem {
+  num: number;
+  date: string;
+  start: string;
+  end: string;
+  title: string;
+  agendaId?: string;
+  hasDot: boolean;
+}
+
+export function buildClassSessionTiles(
+  db: Pick<HanlyDatabase, 'agendas' | 'classes' | 'teacherProfile'>,
+  resolvedClass: ClassEntity | null,
+  currentAgenda: AgendaEntity | null,
+  referenceToday: string = todayStr()
+): SessionTileItem[] {
+  const totalSessionsCount = Math.max(1, resolvedClass?.progress?.total || 12);
+  const currentSessionIndex = Math.min(
+    totalSessionsCount,
+    Math.max(1, resolvedClass?.progress?.done || 1)
+  );
+  const startTime = resolvedClass?.recurrence?.start || currentAgenda?.start || '14:00';
+  const endTime = resolvedClass?.recurrence?.end || currentAgenda?.end || '16:00';
+
+  const rangeStart =
+    resolvedClass?.recurrence?.startDate ||
+    toLocalDateStr(addDays(referenceToday, -14));
+  const maxDefaultEnd = toLocalDateStr(addDays(rangeStart, 180));
+  const rawUntil = resolvedClass?.recurrence?.until;
+  const rangeEnd = rawUntil && rawUntil >= rangeStart
+    ? rawUntil < maxDefaultEnd
+      ? rawUntil
+      : maxDefaultEnd
+    : maxDefaultEnd;
+
+  const scheduled = resolvedClass?.id
+    ? getClassSessionsInRange(db, resolvedClass.id, rangeStart, rangeEnd)
+    : [];
+
+  const anchorDate =
+    resolvedClass?.recurrence?.startDate ||
+    scheduled[0]?.date ||
+    currentAgenda?.date ||
+    referenceToday;
+
+  const tiles: SessionTileItem[] = [];
+  for (let i = 1; i <= totalSessionsCount; i++) {
+    const matched = scheduled[i - 1];
+    const fallbackDate = toLocalDateStr(addDays(anchorDate, (i - 1) * 3));
+    const clampedFallback =
+      rawUntil && fallbackDate > rawUntil ? rawUntil : fallbackDate;
+    const sessDate =
+      matched?.date ||
+      (i === currentSessionIndex && currentAgenda ? currentAgenda.date : clampedFallback);
+
+    tiles.push({
+      num: i,
+      date: sessDate,
+      start: matched?.start || startTime,
+      end: matched?.end || endTime,
+      agendaId: matched?.agendaId,
+      title:
+        i === currentSessionIndex && currentAgenda?.topic
+          ? currentAgenda.topic
+          : matched?.title || `Pertemuan ${i} · ${resolvedClass?.level || 'HSK'}`,
+      hasDot: i >= currentSessionIndex,
+    });
+  }
+  return tiles;
 }

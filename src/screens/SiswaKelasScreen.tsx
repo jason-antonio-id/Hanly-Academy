@@ -7,7 +7,7 @@ import {
   getStudentAttendanceStats,
 } from '../store/db';
 import { useAuth } from '../context/AuthContext';
-import { formatPostedAt, todayStr } from '../lib/date';
+import { formatDateID, formatPostedAt, todayStr } from '../lib/date';
 import { Badge, Button, Card, EmptyState, IconButton, Section, SnapRow, Stat } from '../components/ui';
 import { XiaoBaoFab } from '../components/ai/XiaoBaoFab';
 import { JoinClassSheet } from '../components/kelas/JoinClassSheet';
@@ -30,7 +30,17 @@ export const SiswaKelasScreen: React.FC = () => {
 
   const today = todayStr();
   const upcomingAgendas = agendas
-    .filter((a) => !a.cancelled && a.date >= today && isAgendaVisibleToStudent(a, currentStudent, db))
+    .filter((a) => {
+      if (a.cancelled || a.date < today) return false;
+      if (a.classIds.length > 0) {
+        const hasActiveClass = a.classIds.some((cid) => {
+          const cls = classes.find((c) => c.id === cid);
+          return cls && cls.status === 'aktif' && !cls.cancelled;
+        });
+        if (!hasActiveClass) return false;
+      }
+      return isAgendaVisibleToStudent(a, currentStudent, db);
+    })
     .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
 
   const nextLiveSession = upcomingAgendas[0];
@@ -189,14 +199,22 @@ export const SiswaKelasScreen: React.FC = () => {
                         <h3 className="text-base font-semibold text-ink mt-0.5 truncate">{cls.name}</h3>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        {isLiveNow && (
+                        {isLiveNow && !cls.cancelled && (
                           <Badge tone="primary" dot>
                             Live sekarang
                           </Badge>
                         )}
-                        <Badge tone="success">Aktif</Badge>
+                        <Badge tone={cls.cancelled ? 'danger' : 'success'}>
+                          {cls.cancelled ? 'Dibatalkan' : 'Aktif'}
+                        </Badge>
                       </div>
                     </div>
+
+                    {cls.cancelled && (
+                      <div className="p-2.5 rounded-lg bg-danger-soft border border-danger/30 text-xs text-danger">
+                        Kelas dibatalkan sementara{cls.cancelReason ? `: ${cls.cancelReason}` : '.'}
+                      </div>
+                    )}
 
                     <div className="text-xs text-ink-muted space-y-1 pt-2 border-t border-line min-w-0">
                       <p className="truncate">
@@ -205,6 +223,20 @@ export const SiswaKelasScreen: React.FC = () => {
                       <p className="truncate">
                         Jadwal: <span className="text-ink">{cls.scheduleText}</span>
                       </p>
+                      {(cls.recurrence?.startDate || cls.recurrence?.until) && (
+                        <p className="truncate">
+                          Periode:{' '}
+                          <span className="text-ink">
+                            {cls.recurrence?.startDate
+                              ? formatDateID(cls.recurrence.startDate, { withDayName: false, shortMonth: true })
+                              : 'Sekarang'}
+                            {' – '}
+                            {cls.recurrence?.until
+                              ? formatDateID(cls.recurrence.until, { withDayName: false, shortMonth: true })
+                              : 'Seterusnya'}
+                          </span>
+                        </p>
+                      )}
                       <p className="truncate">
                         Progress:{' '}
                         <span className="text-ink font-medium tabular-nums">
@@ -222,7 +254,7 @@ export const SiswaKelasScreen: React.FC = () => {
                     >
                       Lihat Kelas
                     </Button>
-                    {(isLiveNow || cls.meetingLink) && (
+                    {!cls.cancelled && (isLiveNow || cls.meetingLink) && (
                       <IconButton
                         icon="videocam"
                         label={`Masuk ruang ${cls.name}`}

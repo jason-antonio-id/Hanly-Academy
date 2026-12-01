@@ -39,13 +39,35 @@ let activeChannels: RealtimeChannel[] = [];
 let flushInFlight = false;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let retryAttempt = 0;
+let hydrateTimer: ReturnType<typeof setTimeout> | null = null;
+let lastHydrateAt = 0;
+let focusCleanup: (() => void) | null = null;
 
 function clearActiveChannels(): void {
+  if (hydrateTimer) {
+    clearTimeout(hydrateTimer);
+    hydrateTimer = null;
+  }
+  if (focusCleanup) {
+    focusCleanup();
+    focusCleanup = null;
+  }
   if (!supabase || activeChannels.length === 0) return;
   for (const ch of activeChannels) {
     void supabase.removeChannel(ch);
   }
   activeChannels = [];
+}
+
+function scheduleThrottledHydrate(user: User, delayMs = 450): void {
+  if (!isOnlineNow() || !activeUser || activeUser.id !== user.id) return;
+  if (hydrateTimer) clearTimeout(hydrateTimer);
+  hydrateTimer = setTimeout(() => {
+    hydrateTimer = null;
+    if (!activeUser || activeUser.id !== user.id) return;
+    lastHydrateAt = Date.now();
+    void hydrateFromSupabase(user).catch(() => {});
+  }, delayMs);
 }
 
 async function persistPerUserCacheSnapshot(db: HanlyDatabase): Promise<void> {
@@ -251,29 +273,73 @@ function setupTargetedRealtime(user: User): void {
     )
     .subscribe();
 
-  // 3. Agendas Realtime updates
-  const agendaChannel = supabase
-    .channel(`user-agendas-${uid}`)
+  // 3. Shared docs Realtime updates (materials, agendas, announcements, lesson plans, question bank)
+  const sharedDocsChannel = supabase
+    .channel(`user-shared-docs-${uid}`)
     .on(
       'postgres_changes',
       {
         event: '*',
         schema: 'public',
         table: 'shared_docs',
-        filter: 'collection=eq.agenda',
       },
       async () => {
-        const shared = await fetchSharedDocsBundle(undefined, 80).catch(() => null);
+        const shared = await fetchSharedDocsBundle(undefined, 120).catch(() => null);
         if (!shared) return;
+        updatedAtByKey = { ...updatedAtByKey, ...shared.updatedAtByKey };
         withApplyingRemoteSync(() => {
           const cur = getDbSnapshot();
-          persistDb({ ...cur, agendas: shared.agendas });
+          persistDb({
+            ...cur,
+            materials: shared.materials,
+            agendas: shared.agendas,
+            announcements: shared.announcements,
+            lessonPlans: shared.lessonPlans,
+            questionBank: shared.questionBank,
+          });
         });
       }
     )
     .subscribe();
 
-  activeChannels = [notifChannel, chatChannel, agendaChannel];
+  // 4. Classes, Roster, Attendance, Quizzes & Chat Threads live sync between Guru and Siswa
+  const workspaceChannel = supabase
+    .channel(`user-workspace-${uid}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'classes' }, () => {
+      scheduleThrottledHydrate(user, 350);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'class_members' }, () => {
+      scheduleThrottledHydrate(user, 350);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, () => {
+      scheduleThrottledHydrate(user, 350);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'quizzes' }, () => {
+      scheduleThrottledHydrate(user, 500);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'attempts' }, () => {
+      scheduleThrottledHydrate(user, 500);
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_threads' }, () => {
+      scheduleThrottledHydrate(user, 350);
+    })
+    .subscribe();
+
+  activeChannels = [notifChannel, chatChannel, sharedDocsChannel, workspaceChannel];
+
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastHydrateAt < 6000) return;
+      scheduleThrottledHydrate(user, 200);
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    focusCleanup = () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }
 }
 
 export async function flushOutboxNow(): Promise<void> {

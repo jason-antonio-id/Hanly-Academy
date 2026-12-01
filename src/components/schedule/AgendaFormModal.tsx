@@ -170,6 +170,7 @@ export const AgendaFormModal: React.FC<AgendaFormModalProps> = ({
             <FileUploader
               label="Lampiran Modul / Panduan (PDF / Audio)"
               files={editingAgenda.attachments || []}
+              classId={editingAgenda.classIds?.[0] || editingAgenda.target?.classIds?.[0]}
               onChange={(files) => onChange({ ...editingAgenda, attachments: files })}
             />
           </div>

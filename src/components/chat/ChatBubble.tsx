@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AgendaEntity, ChatMessage, FileAttachment } from '../../store/db';
 import { downloadPrivateFileBlob } from '../../lib/supabase/repos/storageRepo';
@@ -44,7 +44,17 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
   onOpenLightbox,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [openDir, setOpenDir] = useState<'up' | 'down'>('up');
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
+
+  const handleToggleMenu = () => {
+    if (!menuOpen && triggerRef.current) {
+      const rect = triggerRef.current.getBoundingClientRect();
+      setOpenDir(rect.top < 230 ? 'down' : 'up');
+    }
+    setMenuOpen((o) => !o);
+  };
 
   useEffect(() => {
     let active = true;
@@ -250,20 +260,30 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
 
           {!isDeleted && (
             <button
+              ref={triggerRef}
               type="button"
-              onClick={() => setMenuOpen((o) => !o)}
+              onClick={handleToggleMenu}
               aria-label="Opsi pesan"
-              className="ml-1 w-7 h-7 rounded-full hover:bg-canvas text-ink-muted cursor-pointer inline-flex items-center justify-center opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity"
+              className="ml-1 w-7 h-7 rounded-full hover:bg-canvas text-ink-muted cursor-pointer inline-flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity"
             >
               <span className="material-symbols-outlined text-[16px]">expand_more</span>
             </button>
           )}
         </div>
+      </div>
 
-        {menuOpen && !isDeleted && (
+      {menuOpen && !isDeleted && (
+        <>
           <div
-            onMouseLeave={() => setMenuOpen(false)}
-            className={`absolute bottom-full mb-1 z-30 w-52 bg-surface rounded-xl border border-line shadow-float py-1.5 text-xs ${
+            className="fixed inset-0 z-20"
+            onClick={() => setMenuOpen(false)}
+            aria-hidden="true"
+          />
+          <div
+            role="menu"
+            className={`absolute ${
+              openDir === 'down' ? 'top-full mt-1' : 'bottom-full mb-1'
+            } z-30 w-44 max-w-[calc(100vw-2.5rem)] bg-surface rounded-xl border border-line shadow-float py-1 text-xs ${
               isOwn ? 'right-0' : 'left-0'
             }`}
           >
@@ -273,10 +293,10 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
                 setMenuOpen(false);
                 onReply(message);
               }}
-              className="w-full px-3.5 py-2 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
+              className="w-full px-3 py-1.5 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[16px]">reply</span>
-              <span>Balas</span>
+              <span className="material-symbols-outlined text-[15px] shrink-0">reply</span>
+              <span className="truncate">Balas</span>
             </button>
             {message.text && (
               <button
@@ -285,10 +305,10 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
                   setMenuOpen(false);
                   onCopy(message.text);
                 }}
-                className="w-full px-3.5 py-2 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[16px]">content_copy</span>
-                <span>Salin teks</span>
+                <span className="material-symbols-outlined text-[15px] shrink-0">content_copy</span>
+                <span className="truncate">Salin teks</span>
               </button>
             )}
             <button
@@ -297,10 +317,10 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
                 setMenuOpen(false);
                 onForwardToNote(message.id);
               }}
-              className="w-full px-3.5 py-2 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
+              className="w-full px-3 py-1.5 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[16px]">note_add</span>
-              <span>Teruskan ke catatan</span>
+              <span className="material-symbols-outlined text-[15px] shrink-0">note_add</span>
+              <span className="truncate">Ke catatan</span>
             </button>
             {userRole === 'guru' && onToggleFollowUp && (
               <button
@@ -309,10 +329,10 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
                   setMenuOpen(false);
                   onToggleFollowUp();
                 }}
-                className="w-full px-3.5 py-2 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-primary-soft hover:text-primary flex items-center gap-2 cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[16px]">flag</span>
-                <span>{isThreadFlagged ? 'Hapus tanda tindak lanjut' : 'Tandai perlu tindak lanjut'}</span>
+                <span className="material-symbols-outlined text-[15px] shrink-0">flag</span>
+                <span className="truncate">{isThreadFlagged ? 'Hapus tindak lanjut' : 'Tindak lanjut'}</span>
               </button>
             )}
             {isOwn && (
@@ -322,15 +342,15 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
                   setMenuOpen(false);
                   onDeleteForAll(message.id);
                 }}
-                className="w-full px-3.5 py-2 text-left hover:bg-danger-soft text-danger flex items-center gap-2 cursor-pointer border-t border-line mt-1 pt-2"
+                className="w-full px-3 py-1.5 text-left hover:bg-danger-soft text-danger flex items-center gap-2 cursor-pointer border-t border-line mt-1 pt-1.5"
               >
-                <span className="material-symbols-outlined text-[16px]">delete</span>
-                <span>Hapus untuk semua</span>
+                <span className="material-symbols-outlined text-[15px] shrink-0">delete</span>
+                <span className="truncate">Hapus untuk semua</span>
               </button>
             )}
           </div>
-        )}
-      </div>
+        </>
+      )}
     </div>
   );
 };

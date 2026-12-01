@@ -16,6 +16,7 @@ export interface FileAttachmentMeta {
 interface FileUploaderProps {
   files: FileAttachmentMeta[];
   onChange: (files: FileAttachmentMeta[]) => void;
+  classId?: string | null;
   maxFiles?: number;
   accept?: string;
   label?: string;
@@ -24,6 +25,7 @@ interface FileUploaderProps {
 export const FileUploader: React.FC<FileUploaderProps> = ({
   files,
   onChange,
+  classId,
   maxFiles = 5,
   accept = '.pdf,.mp3,.zip,.docx',
   label = 'Lampirkan Berkas Materi / Modul (Maks 20 MB)',
@@ -51,11 +53,12 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
       }
 
       try {
-        const { blobKey } = await uploadPrivateFile({
+        const { blobKey, uploaded } = await uploadPrivateFile({
           bucket: 'materials',
           blob: file,
           fileName: file.name,
           ownerId: user?.id || 'local',
+          classId: classId || undefined,
         });
         newFiles.push({
           id: createUniqueId('att'),
@@ -64,7 +67,11 @@ export const FileUploader: React.FC<FileUploaderProps> = ({
           mime: file.type || 'application/octet-stream',
           blobKey,
         });
-        showToast(`Berkas "${file.name}" tersimpan.`);
+        showToast(
+          uploaded
+            ? `Berkas "${file.name}" berhasil diunggah dan siap disinkronkan.`
+            : `Berkas "${file.name}" disimpan lokal (akan diunggah saat sinkronisasi).`
+        );
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : 'Gagal menyimpan';
         showToast(`Gagal menyimpan ${file.name}: ${msg}`);

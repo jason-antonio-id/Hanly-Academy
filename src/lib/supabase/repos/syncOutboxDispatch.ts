@@ -57,6 +57,7 @@ import {
   sendChatMessageToSupabase,
   syncThreadMetadataToSupabase,
 } from './commsRepo';
+import { linkFilesToClasses } from './storageRepo';
 import { normalizeTargetSpec } from '../../../store/selectors';
 
 export async function dispatchOutboxItemToSupabase(
@@ -81,8 +82,9 @@ export async function dispatchOutboxItemToSupabase(
       return;
     }
     case 'attendance': {
-      if (user.role === 'guru' && !item.deleted) {
-        await upsertAttendanceToSupabase(item.data as unknown as AttendanceRecord);
+      const att = item.data as unknown as AttendanceRecord;
+      if (!item.deleted && (user.role === 'guru' || att.studentId === uid)) {
+        await upsertAttendanceToSupabase(att);
       }
       return;
     }
@@ -94,6 +96,7 @@ export async function dispatchOutboxItemToSupabase(
       }
       if (user.role !== 'guru') return;
       const target = normalizeTargetSpec(mat.target, mat.classIds, mat.studentIds);
+      await linkFilesToClasses(mat.attachments, target.classIds);
       const res = await upsertSharedDocWithConflictCheck({
         collection: 'material',
         docId: mat.id,
@@ -110,6 +113,7 @@ export async function dispatchOutboxItemToSupabase(
           type: 'materi',
           title: `Materi Baru: ${mat.title}`,
           body: `${db.teacherProfile?.name || 'Pengajar'} mengunggah modul ${mat.level}.`,
+          attachments: mat.attachments || [],
           target,
           link: '/siswa/materi',
           relatedType: 'material',
@@ -126,6 +130,7 @@ export async function dispatchOutboxItemToSupabase(
       }
       if (user.role !== 'guru') return;
       const target = normalizeTargetSpec(ag.target, ag.classIds, ag.participantIds);
+      await linkFilesToClasses(ag.attachments, target.classIds);
       const res = await upsertSharedDocWithConflictCheck({
         collection: 'agenda',
         docId: ag.id,
@@ -142,8 +147,9 @@ export async function dispatchOutboxItemToSupabase(
           type: 'agenda',
           title: ag.cancelled ? `Agenda Dibatalkan: ${ag.title}` : `Agenda Baru: ${ag.title}`,
           body: ag.cancelled
-            ? `Sesi pada ${ag.date} dibatalkan.`
+            ? `Sesi pada ${ag.date} dibatalkan.${ag.cancelReason ? ` Alasan: ${ag.cancelReason}` : ''}`
             : `Sesi dijadwalkan pada ${ag.date} pukul ${ag.start} - ${ag.end} WIB.`,
+          attachments: ag.attachments || [],
           target,
           link: '/siswa/jadwal',
           relatedType: 'agenda',

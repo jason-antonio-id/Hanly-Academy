@@ -100,12 +100,15 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
       }
       try {
         const cleanName = sanitizeFilename(file.name);
-        const { blobKey } = await uploadPrivateFile({
+        const { blobKey, uploaded } = await uploadPrivateFile({
           bucket: 'chat-media',
           blob: file,
           fileName: cleanName,
           ownerId: user?.id || threadId,
         });
+        if (!uploaded) {
+          showToast(`"${file.name}" disimpan lokal dan akan disinkronkan.`);
+        }
         setStagedAttachments((prev) => [
           ...prev,
           {

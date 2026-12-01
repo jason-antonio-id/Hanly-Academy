@@ -123,6 +123,7 @@ export const GuruFormMateriScreen: React.FC = () => {
           <FileUploader
             files={attachments}
             onChange={setAttachments}
+            classId={target.classIds[0]}
             label="Lampiran Berkas PDF / Audio Pembelajaran (Maks. 20 MB)"
           />
 

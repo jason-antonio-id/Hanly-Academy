@@ -56,10 +56,14 @@ export interface ClassEntity {
     days: number[]; // 0=Min, 1=Sen, 2=Sel, 3=Rab, 4=Kam, 5=Jum, 6=Sab
     start: string;  // HH:mm
     end: string;    // HH:mm
+    startDate?: string; // YYYY-MM-DD
     until?: string; // YYYY-MM-DD
   };
   meetingLink: string;
   status: 'aktif' | 'arsip';
+  cancelled?: boolean;
+  cancelReason?: string;
+  cancelledAt?: string;
   studentIds: string[];
   capacity: number;
   joinCode?: string;
@@ -108,6 +112,7 @@ export interface AgendaEntity {
   attachments: FileAttachment[];
   createdBy: string;
   cancelled?: boolean;
+  cancelReason?: string;
 }
 
 export interface MaterialEntity {

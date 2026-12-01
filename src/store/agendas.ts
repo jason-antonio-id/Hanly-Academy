@@ -68,9 +68,10 @@ export function saveAgenda(agendaData: Omit<AgendaEntity, 'id'> & { id?: string 
   return saved;
 }
 
-export function cancelAgenda(agendaOrId: string | AgendaEntity) {
+export function cancelAgenda(agendaOrId: string | AgendaEntity, reason?: string) {
   const db = getDbSnapshot();
   const agendaId = typeof agendaOrId === 'string' ? agendaOrId : agendaOrId.id;
+  const cleanReason = (reason || '').trim();
   let cancelledAgenda: AgendaEntity | undefined;
   const existsInDb = db.agendas.some((a) => a.id === agendaId);
 
@@ -78,13 +79,13 @@ export function cancelAgenda(agendaOrId: string | AgendaEntity) {
   if (existsInDb) {
     agendas = db.agendas.map((a) => {
       if (a.id === agendaId) {
-        cancelledAgenda = { ...a, cancelled: true };
+        cancelledAgenda = { ...a, cancelled: true, cancelReason: cleanReason || a.cancelReason };
         return cancelledAgenda;
       }
       return a;
     });
   } else if (typeof agendaOrId !== 'string') {
-    cancelledAgenda = { ...agendaOrId, cancelled: true };
+    cancelledAgenda = { ...agendaOrId, cancelled: true, cancelReason: cleanReason || agendaOrId.cancelReason };
     agendas = [cancelledAgenda, ...db.agendas];
   } else {
     agendas = db.agendas;
@@ -101,8 +102,12 @@ export function cancelAgenda(agendaOrId: string | AgendaEntity) {
       id: createUniqueId('notif'),
       audience: buildAudienceFromTarget(target),
       title: `Agenda Dibatalkan: ${cancelledAgenda.title}`,
-      body: `Sesi pada ${cancelledAgenda.date} telah dibatalkan oleh pengajar.`,
-      bodyHtml: `<p>Agenda <strong>${cancelledAgenda.title}</strong> pada tanggal ${cancelledAgenda.date} telah dibatalkan.</p>`,
+      body: cleanReason
+        ? `Sesi pada ${cancelledAgenda.date} dibatalkan oleh pengajar. Alasan: ${cleanReason}`
+        : `Sesi pada ${cancelledAgenda.date} telah dibatalkan oleh pengajar.`,
+      bodyHtml: `<p>Agenda <strong>${cancelledAgenda.title}</strong> pada tanggal ${cancelledAgenda.date} telah dibatalkan.</p>${
+        cleanReason ? `<p>Alasan: ${cleanReason}</p>` : ''
+      }`,
       sender: {
         name: db.teacherProfile?.name || 'Pengajar',
         role: db.teacherProfile?.titleRole || 'Pengajar Mandarin',
@@ -110,6 +115,7 @@ export function cancelAgenda(agendaOrId: string | AgendaEntity) {
       meta: [
         { label: 'Tanggal Semula', value: cancelledAgenda.date },
         { label: 'Waktu', value: `${cancelledAgenda.start} - ${cancelledAgenda.end} WIB` },
+        ...(cleanReason ? [{ label: 'Alasan', value: cleanReason }] : []),
       ],
       actions: [{ label: 'Lihat Jadwal', link: '/siswa/jadwal' }],
       type: 'agenda',

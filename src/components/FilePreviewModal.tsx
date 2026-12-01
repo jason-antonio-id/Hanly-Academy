@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useMotionSafe } from '../lib/motion';
-import { downloadPrivateFileBlob } from '../lib/supabase/repos/storageRepo';
+import { downloadPrivateFileBlob, PrivateBucket } from '../lib/supabase/repos/storageRepo';
 import { showToast } from '../utils/toast';
 import { Button } from './ui';
 
@@ -16,37 +16,55 @@ interface FileAttachmentMeta {
 interface FilePreviewModalProps {
   isOpen: boolean;
   file: FileAttachmentMeta | null;
+  fallbackBucket?: PrivateBucket;
   onClose: () => void;
 }
 
-export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ isOpen, file, onClose }) => {
+export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
+  isOpen,
+  file,
+  fallbackBucket = 'materials',
+  onClose,
+}) => {
   const reduced = useMotionSafe();
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     let url: string | null = null;
+    let active = true;
     if (isOpen && file) {
       setLoading(true);
-      downloadPrivateFileBlob(file.blobKey, file.name, 'materials')
+      setLoadFailed(false);
+      setBlobUrl(null);
+      downloadPrivateFileBlob(file.blobKey, file.name, fallbackBucket)
         .then((blob) => {
+          if (!active) return;
           if (blob) {
             url = URL.createObjectURL(blob);
             setBlobUrl(url);
+          } else {
+            setLoadFailed(true);
           }
         })
-        .catch((err) => {
-          console.warn('IDB load note:', err);
+        .catch(() => {
+          if (active) setLoadFailed(true);
         })
-        .finally(() => setLoading(false));
+        .finally(() => {
+          if (active) setLoading(false);
+        });
     } else {
       setBlobUrl(null);
+      setLoadFailed(false);
     }
 
     return () => {
+      active = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [isOpen, file]);
+  }, [isOpen, file, fallbackBucket, retryTick]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -203,12 +221,26 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ isOpen, file
                             <span className="material-symbols-outlined text-[24px] text-primary">
                               picture_as_pdf
                             </span>
-                            <p className="text-xs text-ink-muted">
-                              Dokumen PDF belum siap ditampilkan di dalam jendela ini.
+                            <p className="text-xs text-ink-muted max-w-sm">
+                              {loadFailed
+                                ? 'Berkas PDF belum tersinkron atau gagal diunduh dari server. Pastikan pengajar sudah mengunggah ulang dan koneksi aktif.'
+                                : 'Dokumen PDF belum siap ditampilkan di dalam jendela ini.'}
                             </p>
-                            <Button size="sm" onClick={handleDownload}>
-                              Unduh PDF
-                            </Button>
+                            <div className="flex flex-wrap items-center justify-center gap-2">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                icon="refresh"
+                                onClick={() => setRetryTick((t) => t + 1)}
+                              >
+                                Muat Ulang
+                              </Button>
+                              {blobUrl && (
+                                <Button size="sm" onClick={handleDownload}>
+                                  Unduh PDF
+                                </Button>
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>

@@ -1,0 +1,313 @@
+// @vitest-environment happy-dom
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { createEmptyDatabase, getDbSnapshot, persistDb } from '../store/persistence';
+import { dbActions } from '../store/db';
+import {
+  buildClassSessionTiles,
+  expandAgendasInRange,
+  resolveRoomSession,
+} from '../store/selectors';
+import { downloadPrivateFileBlob } from '../lib/supabase/repos/storageRepo';
+import { SiswaRuangKelasScreen } from '../screens/SiswaRuangKelasScreen';
+import { GuruRuangKelasScreen } from '../screens/GuruRuangKelasScreen';
+import { ChatBubble } from '../components/chat/ChatBubble';
+import type { User } from '../types';
+import type { ChatMessage, ClassEntity, HanlyDatabase } from '../store/types';
+
+let mockUser: User | null = null;
+
+vi.mock('../context/AuthContext', () => ({
+  useAuth: () => ({
+    user: mockUser,
+    authLoading: false,
+    isConfigured: false,
+    needsOnboarding: false,
+  }),
+}));
+
+function makeSeededDb(): HanlyDatabase {
+  const db = createEmptyDatabase();
+  const cls: ClassEntity = {
+    id: 'cls-1',
+    code: 'HSK3-A',
+    name: 'Mandarin Intensif HSK 3',
+    level: 'HSK 3',
+    educationLevel: 'mahasiswa',
+    teacherId: 'tea-1',
+    scheduleText: 'Senin & Rabu 14:00 - 16:00 WIB',
+    recurrence: {
+      days: [1, 3],
+      start: '14:00',
+      end: '16:00',
+      startDate: '2026-12-07',
+      until: '2026-12-23',
+    },
+    meetingLink: 'https://meet.google.com/hanly-room',
+    status: 'aktif',
+    studentIds: ['stu-1'],
+    capacity: 20,
+    progress: { done: 2, total: 6 },
+  };
+  db.classes = [cls];
+  db.students = [
+    {
+      id: 'stu-1',
+      name: 'Budi Santoso',
+      hanzi: '文迪',
+      email: 'budi@hanly.id',
+      nim: '2601',
+      univ: 'UI',
+      city: 'Jakarta',
+      hskLevel: 'HSK 3',
+      avatarInitials: 'BS',
+      createdAt: '2026-11-01',
+    },
+  ];
+  db.agendas = [
+    {
+      id: 'ag-direct-1',
+      type: 'live',
+      title: 'Pertemuan Pembukaan HSK 3',
+      date: '2026-12-07',
+      start: '14:00',
+      end: '16:00',
+      classIds: ['cls-1'],
+      participantIds: ['stu-1'],
+      target: { mode: 'classes', classIds: ['cls-1'], studentIds: [] },
+      meetingLink: 'https://meet.google.com/hanly-room',
+      topic: 'Tata Bahasa 把',
+      notes: 'Bawa modul PDF',
+      attachments: [],
+      createdBy: 'Laoshi Lin',
+    },
+  ];
+  db.materials = [
+    {
+      id: 'mat-1',
+      title: 'Modul PDF Bab 1',
+      hanzi: '第一课',
+      level: 'HSK 3',
+      category: 'Kosakata',
+      type: 'PDF',
+      description: 'Ringkasan kosakata',
+      classIds: ['cls-1'],
+      target: { mode: 'classes', classIds: ['cls-1'], studentIds: [] },
+      attachments: [
+        {
+          id: 'att-1',
+          name: 'bab1.pdf',
+          size: 20480,
+          mime: 'application/pdf',
+          blobKey: 'materials:tea-1/bab1.pdf',
+        },
+      ],
+      status: 'published',
+      createdAt: '2026-12-01',
+      views: 0,
+      likes: 0,
+    },
+  ];
+  return db;
+}
+
+const originalAnimate = typeof Element !== 'undefined' ? Element.prototype.animate : undefined;
+
+describe('Ruang Kelas, Class Cancellation, Storage & Chat Fixes', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    mockUser = null;
+    persistDb(makeSeededDb());
+    if (typeof Element !== 'undefined') {
+      Element.prototype.animate = (() => ({
+        cancel: () => {},
+        finish: () => {},
+        pause: () => {},
+        play: () => {},
+        reverse: () => {},
+        commitStyles: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        finished: Promise.resolve(),
+        currentTime: 0,
+        playbackRate: 1,
+      })) as unknown as typeof Element.prototype.animate;
+    }
+  });
+
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    if (typeof Element !== 'undefined' && originalAnimate) {
+      Element.prototype.animate = originalAnimate;
+    }
+  });
+
+  it('resolves direct, recurring calendar (rec-), and live- class sessions reliably', () => {
+    const db = getDbSnapshot();
+
+    const direct = resolveRoomSession(db, 'ag-direct-1', '2026-12-07');
+    expect(direct?.agenda.id).toBe('ag-direct-1');
+    expect(direct?.cls?.id).toBe('cls-1');
+
+    // Future recurring calendar date outside immediate local day
+    const recurring = resolveRoomSession(db, 'rec-cls-1-2026-12-16', '2026-12-01');
+    expect(recurring?.agenda.id).toBe('rec-cls-1-2026-12-16');
+    expect(recurring?.agenda.date).toBe('2026-12-16');
+    expect(recurring?.cls?.id).toBe('cls-1');
+
+    // Arbitrary date on recurring prefix falls back cleanly without "Tidak Ditemukan"
+    const arbitraryRec = resolveRoomSession(db, 'rec-cls-1-2027-02-10', '2026-12-01');
+    expect(arbitraryRec?.agenda.date).toBe('2027-02-10');
+    expect(arbitraryRec?.cls?.id).toBe('cls-1');
+
+    const liveEntry = resolveRoomSession(db, 'live-cls-1', '2026-12-07');
+    expect(liveEntry?.cls?.id).toBe('cls-1');
+    expect(liveEntry?.agenda).toBeTruthy();
+  });
+
+  it('cancels and restores a class while filtering cancelled classes and respecting startDate/until bounds', () => {
+    const initialDb = getDbSnapshot();
+    const beforeRange = expandAgendasInRange(initialDb, '2026-12-01', '2026-12-25');
+    // startDate is 2026-12-07 (Mon), so Dec 2 (Wed) must NOT appear; Dec 7, 9, 14, 16, 21, 23 appear
+    expect(beforeRange.every((a) => a.date >= '2026-12-07' && a.date <= '2026-12-23')).toBe(true);
+    expect(beforeRange.map((a) => a.date)).toContain('2026-12-09');
+
+    dbActions.cancelClass('cls-1', 'Pengajar berhalangan hadir');
+    const cancelledDb = getDbSnapshot();
+    expect(cancelledDb.classes[0].cancelled).toBe(true);
+    expect(cancelledDb.classes[0].cancelReason).toBe('Pengajar berhalangan hadir');
+    expect(
+      cancelledDb.notifications.some((n) => n.title.includes('Kelas Dibatalkan'))
+    ).toBe(true);
+
+    // Recurring expansions stop when class is cancelled
+    const duringCancel = expandAgendasInRange(cancelledDb, '2026-12-08', '2026-12-25').filter(
+      (a) => a.id.startsWith('rec-cls-1-')
+    );
+    expect(duringCancel).toHaveLength(0);
+
+    dbActions.restoreClass('cls-1');
+    const restoredDb = getDbSnapshot();
+    expect(restoredDb.classes[0].cancelled).toBe(false);
+    const afterRestore = expandAgendasInRange(restoredDb, '2026-12-08', '2026-12-25');
+    expect(afterRestore.some((a) => a.id === 'rec-cls-1-2026-12-09')).toBe(true);
+  });
+
+  it('bounds buildClassSessionTiles between class recurrence startDate and until', () => {
+    const db = getDbSnapshot();
+    const cls = db.classes[0];
+    const tiles = buildClassSessionTiles(db, cls, db.agendas[0], '2026-12-01');
+    expect(tiles).toHaveLength(6);
+    expect(tiles[0].date).toBe('2026-12-07');
+    expect(tiles[tiles.length - 1].date <= '2026-12-23').toBe(true);
+  });
+
+  it('returns null instead of a fake sample PDF when a remote storage key fails to download', async () => {
+    const blob = await downloadPrivateFileBlob(
+      'materials:nonexistent-teacher/missing-file.pdf',
+      'missing-file.pdf',
+      'materials'
+    );
+    expect(blob).toBeNull();
+  });
+
+  it('renders synced Ruang Kelas navigation without Forum, with Gradebook, Presensi, People, More -> Asesmen, and Pustaka Materi in Aktivitas sesi', () => {
+    mockUser = {
+      id: 'stu-1',
+      studentId: 'stu-1',
+      name: 'Budi Santoso',
+      email: 'budi@hanly.id',
+      role: 'siswa',
+      avatarInitials: 'BS',
+    };
+
+    const { container: siswaContainer } = render(
+      <MemoryRouter initialEntries={['/siswa/ruang/rec-cls-1-2026-12-09']}>
+        <Routes>
+          <Route path="/siswa/ruang/:agendaId" element={<SiswaRuangKelasScreen />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(siswaContainer.textContent).not.toContain('Forum');
+    expect(siswaContainer.textContent).toContain('Gradebook');
+    expect(siswaContainer.textContent).toContain('Presensi');
+    expect(siswaContainer.textContent).toContain('People');
+    expect(siswaContainer.textContent).toContain('More');
+    expect(siswaContainer.textContent).toContain('Aktivitas di sesi ini');
+    expect(siswaContainer.textContent).toContain('Pustaka Materi');
+    expect(siswaContainer.textContent).toContain('bab1.pdf');
+
+    // Open More sheet on Siswa screen -> Asesmen & Kuis appears, Pustaka Materi does NOT duplicate inside More
+    fireEvent.click(screen.getAllByText('More')[0]);
+    expect(screen.getByText('Asesmen & Kuis')).toBeTruthy();
+
+    cleanup();
+
+    mockUser = {
+      id: 'tea-1',
+      teacherId: 'tea-1',
+      name: 'Laoshi Lin',
+      email: 'lin@hanly.id',
+      role: 'guru',
+      avatarInitials: 'LL',
+    };
+
+    const { container: guruContainer } = render(
+      <MemoryRouter initialEntries={['/guru/ruang/rec-cls-1-2026-12-09']}>
+        <Routes>
+          <Route path="/guru/ruang/:agendaId" element={<GuruRuangKelasScreen />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(guruContainer.textContent).not.toContain('Forum');
+    expect(guruContainer.textContent).toContain('Gradebook');
+    expect(guruContainer.textContent).toContain('Presensi');
+    expect(guruContainer.textContent).toContain('People');
+    expect(guruContainer.textContent).toContain('More');
+    expect(guruContainer.textContent).toContain('Aktivitas di sesi ini');
+    expect(guruContainer.textContent).toContain('Pustaka Materi');
+  });
+
+  it('keeps ChatBubble message action popover compact (w-44) and clamped inside viewport for Guru & Siswa', () => {
+    const msg: ChatMessage = {
+      id: 'msg-1',
+      threadId: 'stu-1',
+      senderRole: 'guru',
+      senderId: 'tea-1',
+      type: 'text',
+      text: 'Halo siswa, silakan cek PDF baru.',
+      attachments: [],
+      createdAt: '2026-12-01T10:00:00Z',
+      status: 'sent',
+    };
+
+    render(
+      <MemoryRouter>
+        <ChatBubble
+          message={msg}
+          isOwn={true}
+          userRole="guru"
+          onReply={vi.fn()}
+          onCopy={vi.fn()}
+          onDeleteForAll={vi.fn()}
+          onForwardToNote={vi.fn()}
+          onToggleFollowUp={vi.fn()}
+          onPreviewFile={vi.fn()}
+          onOpenLightbox={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(screen.getByLabelText('Opsi pesan'));
+    const menu = screen.getByRole('menu');
+    expect(menu.className).toContain('w-44');
+    expect(menu.className).toContain('max-w-[calc(100vw-2.5rem)]');
+    expect(menu.className).not.toContain('w-52');
+    expect(screen.getByText('Hapus untuk semua')).toBeTruthy();
+  });
+});

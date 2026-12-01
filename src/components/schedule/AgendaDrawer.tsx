@@ -169,13 +169,19 @@ export const AgendaDrawer: React.FC<AgendaDrawerProps> = ({
             </div>
 
             <div className="p-5 sm:p-6 border-t border-line space-y-2.5 bg-canvas">
-              {agenda.type === 'live' && (
+              {agenda.cancelled && (
+                <div className="p-3 rounded-lg bg-danger-soft border border-danger/30 text-xs text-danger">
+                  Sesi ini telah dibatalkan{agenda.cancelReason ? `: ${agenda.cancelReason}` : '.'}
+                </div>
+              )}
+
+              {agenda.type === 'live' && !agenda.cancelled && (
                 <Button fullWidth icon="video_call" onClick={() => onOpenRoom(agenda.id)}>
                   {role === 'guru' ? 'Buka Ruang Kelas' : 'Masuk Ruang Kelas'}
                 </Button>
               )}
 
-              {role === 'guru' && (
+              {role === 'guru' && !agenda.cancelled && (
                 <div className="flex items-center gap-2">
                   <Button variant="secondary" fullWidth onClick={() => onEdit(agenda)}>
                     Edit Agenda

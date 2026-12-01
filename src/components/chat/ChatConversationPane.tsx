@@ -342,7 +342,7 @@ export const ChatConversationPane: React.FC<ChatConversationPaneProps> = ({
         onSend={handleSend}
       />
 
-      <FilePreviewModal isOpen={!!previewFile} file={previewFile} onClose={() => setPreviewFile(null)} />
+      <FilePreviewModal isOpen={!!previewFile} file={previewFile} fallbackBucket="chat-media" onClose={() => setPreviewFile(null)} />
       <ChatImageLightbox
         src={lightbox?.src || null}
         name={lightbox?.name}
