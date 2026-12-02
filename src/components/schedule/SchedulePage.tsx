@@ -15,6 +15,7 @@ import { getDbSnapshot, persistDb } from '../../store/persistence';
 import { fetchAgendasForMonth } from '../../lib/supabase/repos/contentRepo';
 import { isSupabaseConfigured } from '../../lib/supabase/client';
 import { isAppOnline } from '../../lib/sync/connectivity';
+import { readOrderedOutbox } from '../../lib/sync/outboxIdb';
 import { withApplyingRemoteSync } from '../../lib/sync/status';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -177,16 +178,28 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
     if (!isSupabaseConfigured || !isAppOnline()) return;
     const ym = `${year}-${String(month + 1).padStart(2, '0')}`;
     let cancelled = false;
-    void fetchAgendasForMonth(ym).then((fetched) => {
-      if (cancelled || fetched.length === 0) return;
-      withApplyingRemoteSync(() => {
-        const cur = getDbSnapshot();
-        const merged = dedupeById([...cur.agendas, ...fetched]);
-        if (merged.length !== cur.agendas.length) {
-          persistDb({ ...cur, agendas: merged });
-        }
-      });
-    });
+    void Promise.all([fetchAgendasForMonth(ym), readOrderedOutbox().catch(() => [])]).then(
+      ([fetched, outboxItems]) => {
+        if (cancelled || fetched.length === 0) return;
+        const pendingAgendaIds = new Set(
+          outboxItems.filter((item) => item.collection === 'agendas').map((item) => item.id)
+        );
+        withApplyingRemoteSync(() => {
+          const cur = getDbSnapshot();
+          const fetchedById = new Map(fetched.map((a) => [a.id, a]));
+          const nextNonPendingRemote = fetched.filter((a) => !pendingAgendaIds.has(a.id));
+          const merged = dedupeById([
+            ...nextNonPendingRemote,
+            ...cur.agendas.filter(
+              (a) => pendingAgendaIds.has(a.id) || !fetchedById.has(a.id)
+            ),
+          ]);
+          if (JSON.stringify(merged) !== JSON.stringify(cur.agendas)) {
+            persistDb({ ...cur, agendas: merged });
+          }
+        });
+      }
+    );
     return () => {
       cancelled = true;
     };
@@ -375,14 +388,24 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
   const handleConfirmCancelAgenda = (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!agendaToCancel) return;
+    const linkedClassId = agendaToCancel.classIds[0];
+    const linkedClass = linkedClassId
+      ? db.classes.find((c) => c.id === linkedClassId)
+      : undefined;
+    const isClassBound =
+      Boolean(linkedClass) &&
+      (agendaToCancel.id.startsWith('rec-') ||
+        agendaToCancel.id.startsWith('live-') ||
+        agendaToCancel.type === 'live');
+
     if (cancelChoice === 'occurrence') {
       dbActions.cancelAgenda(agendaToCancel, cancelAgendaReason);
       showToast(`Sesi tanggal ${formatDateID(agendaToCancel.date)} dibatalkan dan notifikasi dikirim ke siswa.`);
     } else if (cancelChoice === 'weekday') {
       const weekdayNum = parseLocalDate(agendaToCancel.date).getDay();
-      if (agendaToCancel.id.startsWith('rec-') && agendaToCancel.classIds[0]) {
+      if (isClassBound && linkedClassId) {
         dbActions.cancelClassWeekday(
-          agendaToCancel.classIds[0],
+          linkedClassId,
           weekdayNum,
           agendaToCancel.date,
           cancelAgendaReason
@@ -397,8 +420,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
         );
       }
       showToast(`Seluruh jadwal setiap hari tersebut mulai ${formatDateID(agendaToCancel.date)} dibatalkan.`);
-    } else if (agendaToCancel.id.startsWith('rec-') && agendaToCancel.classIds[0]) {
-      dbActions.cancelClass(agendaToCancel.classIds[0], cancelAgendaReason);
+    } else if (isClassBound && linkedClassId) {
+      dbActions.cancelClass(linkedClassId, cancelAgendaReason);
       showToast('Seluruh jadwal kelas berulang dibatalkan dan notifikasi dikirim ke siswa.');
     } else {
       const seriesId = agendaToCancel.recurrenceSeriesId || agendaToCancel.id;
@@ -539,6 +562,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({ role }) => {
 
       <CancelAgendaSheet
         agenda={agendaToCancel}
+        classes={db.classes}
         reason={cancelAgendaReason}
         choice={cancelChoice}
         onChangeReason={setCancelAgendaReason}

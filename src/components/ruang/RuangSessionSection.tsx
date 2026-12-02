@@ -23,6 +23,7 @@ interface RuangSessionSectionProps {
   isMarkedPresentToday?: boolean;
   onSelectSessionNum: (num: number) => void;
   onJoinRoom?: () => void;
+  onRequestCancel?: () => void;
   onPreviewFile: (file: FileAttachment) => void;
   onOpenLibrary: () => void;
 }
@@ -41,6 +42,7 @@ export const RuangSessionSection: React.FC<RuangSessionSectionProps> = ({
   isMarkedPresentToday = false,
   onSelectSessionNum,
   onJoinRoom,
+  onRequestCancel,
   onPreviewFile,
   onOpenLibrary,
 }) => {
@@ -152,7 +154,10 @@ export const RuangSessionSection: React.FC<RuangSessionSectionProps> = ({
           <div className="border-t border-white/25 pt-3 space-y-2.5">
             <p className="text-xs font-medium text-white/95">Aktivitas di sesi ini</p>
 
-            {!currentAgenda.cancelled && !resolvedClass?.cancelled && (
+            {!(
+              resolvedClass?.cancelled ||
+              (activeSessionTile ? activeSessionTile.isCancelled : currentAgenda.cancelled)
+            ) && (
               <a
                 href={currentAgenda.meetingLink || '#'}
                 target={currentAgenda.meetingLink ? '_blank' : undefined}
@@ -187,6 +192,34 @@ export const RuangSessionSection: React.FC<RuangSessionSectionProps> = ({
                 </span>
               </a>
             )}
+
+            {role === 'guru' &&
+              onRequestCancel &&
+              !(
+                resolvedClass?.cancelled ||
+                (activeSessionTile ? activeSessionTile.isCancelled : currentAgenda.cancelled)
+              ) && (
+                <button
+                  type="button"
+                  onClick={onRequestCancel}
+                  className="w-full min-h-[44px] rounded-lg bg-danger/85 hover:bg-danger text-white p-2.5 flex items-center justify-between gap-2 text-left text-xs cursor-pointer tap-press transition-colors"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="material-symbols-outlined text-[18px] text-white shrink-0">
+                      event_busy
+                    </span>
+                    <div className="min-w-0">
+                      <p className="font-semibold text-white truncate">Batalkan Sesi Ini</p>
+                      <p className="text-white/85 truncate">
+                        Pilih khusus {formatDateID(activeSessionTile.date, { withDayName: false, shortMonth: true })}, tiap hari tersebut, atau seluruh rangkaian
+                      </p>
+                    </div>
+                  </div>
+                  <span className="material-symbols-outlined text-[16px] text-white shrink-0">
+                    chevron_right
+                  </span>
+                </button>
+              )}
 
             {sessionAttachments.length > 0 && (
               <div className="space-y-1.5">

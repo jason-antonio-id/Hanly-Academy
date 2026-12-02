@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useDb, dbActions, ClassEntity, EducationLevel } from '../store/db';
+import {
+  useDb,
+  dbActions,
+  ClassEntity,
+  EducationLevel,
+  computeScheduledSessionCount,
+  getEffectiveClassTotalSessions,
+} from '../store/db';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ClassRosterModal } from '../components/kelas/ClassRosterModal';
 import { ClassFormModal } from '../components/kelas/ClassFormModal';
@@ -30,6 +37,9 @@ export const GuruKelasScreen: React.FC = () => {
   const [endTime, setEndTime] = useState('16:00');
   const [startDate, setStartDate] = useState(() => todayStr());
   const [untilDate, setUntilDate] = useState(() => toLocalDateStr(addDays(todayStr(), 84)));
+  const [totalSessions, setTotalSessions] = useState(12);
+  const [totalSessionsEdited, setTotalSessionsEdited] = useState(false);
+  const [aiStudentFeatures, setAiStudentFeatures] = useState(true);
   const [meetingLink, setMeetingLink] = useState('');
   const [capacity, setCapacity] = useState(15);
   const [status, setStatus] = useState<'aktif' | 'arsip'>('aktif');
@@ -54,19 +64,31 @@ export const GuruKelasScreen: React.FC = () => {
     return `${clean}-${suffix}`;
   };
 
+  const recomputeAutoTotal = (days: number[], sDate: string, uDate: string) => {
+    if (totalSessionsEdited) return;
+    const count = computeScheduledSessionCount(days, sDate, uDate);
+    if (count > 0) setTotalSessions(count);
+  };
+
   const openCreateModal = () => {
     const tStr = todayStr();
+    const defaultUntil = toLocalDateStr(addDays(tStr, 84));
+    const defaultDays = [1, 3];
+    const autoCount = computeScheduledSessionCount(defaultDays, tStr, defaultUntil) || 12;
     setEditingClassId(null);
     setName('');
     setCode('');
     setLevel('HSK 4');
     setEducationLevel('mahasiswa');
     setScheduleText('Senin & Rabu 14:00 - 16:00 WIB');
-    setRecurrenceDays([1, 3]);
+    setRecurrenceDays(defaultDays);
     setStartTime('14:00');
     setEndTime('16:00');
     setStartDate(tStr);
-    setUntilDate(toLocalDateStr(addDays(tStr, 84)));
+    setUntilDate(defaultUntil);
+    setTotalSessions(autoCount);
+    setTotalSessionsEdited(false);
+    setAiStudentFeatures(true);
     setMeetingLink(db.teacherProfile?.defaultMeetingLink || '');
     setCapacity(15);
     setStatus('aktif');
@@ -89,6 +111,9 @@ export const GuruKelasScreen: React.FC = () => {
     setEndTime(cls.recurrence?.end || '16:00');
     setStartDate(cls.recurrence?.startDate || tStr);
     setUntilDate(cls.recurrence?.until || toLocalDateStr(addDays(tStr, 84)));
+    setTotalSessions(getEffectiveClassTotalSessions(db, cls));
+    setTotalSessionsEdited(Boolean(cls.progress?.customTotal));
+    setAiStudentFeatures(cls.aiStudentFeatures !== false);
     setMeetingLink(cls.meetingLink);
     setCapacity(cls.capacity || 15);
     setStatus(cls.status);
@@ -139,9 +164,11 @@ export const GuruKelasScreen: React.FC = () => {
       joinMode,
       studentIds: selectedStudentIds,
       capacity: Number(capacity) || 15,
-      progress: existingCls?.progress || {
-        done: 0,
-        total: 12,
+      aiStudentFeatures,
+      progress: {
+        done: existingCls?.progress?.done ?? 0,
+        total: Math.max(1, Number(totalSessions) || 1),
+        customTotal: totalSessionsEdited,
       },
     });
 
@@ -158,13 +185,16 @@ export const GuruKelasScreen: React.FC = () => {
   };
 
   const toggleRecurrenceDay = (dayIndex: number) => {
+    let nextDays: number[] = recurrenceDays;
     if (recurrenceDays.includes(dayIndex)) {
       if (recurrenceDays.length > 1) {
-        setRecurrenceDays(recurrenceDays.filter((d) => d !== dayIndex));
+        nextDays = recurrenceDays.filter((d) => d !== dayIndex);
       }
     } else {
-      setRecurrenceDays([...recurrenceDays, dayIndex].sort());
+      nextDays = [...recurrenceDays, dayIndex].sort();
     }
+    setRecurrenceDays(nextDays);
+    recomputeAutoTotal(nextDays, startDate, untilDate);
   };
 
   const openAiConsentModal = (cls: ClassEntity) => {
@@ -413,6 +443,8 @@ export const GuruKelasScreen: React.FC = () => {
         endTime={endTime}
         startDate={startDate}
         untilDate={untilDate}
+        totalSessions={totalSessions}
+        aiStudentFeatures={aiStudentFeatures}
         joinCode={joinCode}
         joinMode={joinMode}
         onClose={() => setShowClassModal(false)}
@@ -427,8 +459,19 @@ export const GuruKelasScreen: React.FC = () => {
         onToggleRecurrenceDay={toggleRecurrenceDay}
         onChangeStartTime={setStartTime}
         onChangeEndTime={setEndTime}
-        onChangeStartDate={setStartDate}
-        onChangeUntilDate={setUntilDate}
+        onChangeStartDate={(v) => {
+          setStartDate(v);
+          recomputeAutoTotal(recurrenceDays, v, untilDate);
+        }}
+        onChangeUntilDate={(v) => {
+          setUntilDate(v);
+          recomputeAutoTotal(recurrenceDays, startDate, v);
+        }}
+        onChangeTotalSessions={(v) => {
+          setTotalSessions(v);
+          setTotalSessionsEdited(true);
+        }}
+        onChangeAiStudentFeatures={setAiStudentFeatures}
         onChangeJoinCode={setJoinCode}
         onRandomizeJoinCode={() => setJoinCode(makeJoinCode(code || 'HNL'))}
         onChangeJoinMode={setJoinMode}

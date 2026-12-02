@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   useDb,
@@ -39,7 +39,7 @@ export const SiswaRuangKelasScreen: React.FC = () => {
     [db, resolvedClass, currentAgenda, today]
   );
 
-  const totalSessionsCount = Math.max(1, resolvedClass?.progress?.total || 12);
+  const totalSessionsCount = Math.max(1, sessionTiles.length);
   const currentSessionIndex = Math.min(totalSessionsCount, Math.max(1, resolvedClass?.progress?.done || 1));
 
   const initialSessionNum = useMemo(() => {
@@ -47,12 +47,16 @@ export const SiswaRuangKelasScreen: React.FC = () => {
       const matched = sessionTiles.find((s) => s.date === currentAgenda.date);
       if (matched) return matched.num;
     }
-    return currentSessionIndex;
-  }, [currentAgenda?.date, sessionTiles, currentSessionIndex]);
+    return Math.min(totalSessionsCount, currentSessionIndex);
+  }, [currentAgenda?.date, sessionTiles, currentSessionIndex, totalSessionsCount]);
 
   const [selectedSessionNum, setSelectedSessionNum] = useState<number>(initialSessionNum);
   const [previewFile, setPreviewFile] = useState<FileAttachment | null>(null);
   const [activeSheet, setActiveSheet] = useState<MobileSheetType>('none');
+
+  useEffect(() => {
+    setSelectedSessionNum(initialSessionNum);
+  }, [agendaId, initialSessionNum]);
 
   const activeSessionTile = sessionTiles.find((s) => s.num === selectedSessionNum) || sessionTiles[0];
 
@@ -138,8 +142,12 @@ export const SiswaRuangKelasScreen: React.FC = () => {
       )
   );
 
-  const isCancelled = Boolean(currentAgenda.cancelled || resolvedClass?.cancelled);
-  const cancelReason = currentAgenda.cancelReason || resolvedClass?.cancelReason;
+  const isCancelled = Boolean(
+    resolvedClass?.cancelled ||
+      (activeSessionTile ? activeSessionTile.isCancelled : currentAgenda.cancelled)
+  );
+  const cancelReason =
+    activeSessionTile?.cancelReason || currentAgenda.cancelReason || resolvedClass?.cancelReason;
 
   const handleJoinRoom = () => {
     if (isCancelled) return;
@@ -309,7 +317,7 @@ export const SiswaRuangKelasScreen: React.FC = () => {
               {resolvedClass?.name || currentAgenda.title}
             </h1>
             <p className="text-white/85 text-xs tabular-nums">
-              Jadwal: {currentAgenda.date} · {currentAgenda.start} - {currentAgenda.end} WIB · Pengajar:{' '}
+              Jadwal: {activeSessionTile?.date || currentAgenda.date} · {activeSessionTile?.start || currentAgenda.start} - {activeSessionTile?.end || currentAgenda.end} WIB · Pengajar:{' '}
               {teacherName}
             </p>
           </div>

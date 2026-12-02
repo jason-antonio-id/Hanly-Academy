@@ -8,6 +8,7 @@ import {
   saveClassAiConsent,
 } from '../../store/aiConsentStore';
 import { EDUCATION_LEVEL_LABELS, type ClassAiConsent, type ClassEntity } from '../../store/types';
+import { useDb } from '../../store/db';
 import { showToast } from '../../utils/toast';
 
 interface ClassAiConsentPanelProps {
@@ -16,6 +17,7 @@ interface ClassAiConsentPanelProps {
 }
 
 export const ClassAiConsentPanel: React.FC<ClassAiConsentPanelProps> = ({ classes, teacherName }) => {
+  const { db } = useDb();
   const [selectedClassId, setSelectedClassId] = useState<string>(classes[0]?.id || '');
   const selectedClass = classes.find((c) => c.id === selectedClassId) || classes[0];
   const [draft, setDraft] = useState<ClassAiConsent>(() =>
@@ -29,7 +31,7 @@ export const ClassAiConsentPanel: React.FC<ClassAiConsentPanelProps> = ({ classe
       setDraft(getClassAiConsent(selectedClass.id));
       setErrorMsg(null);
     }
-  }, [selectedClass?.id]);
+  }, [selectedClass?.id, db.classAiConsents]);
 
   if (!selectedClass) {
     return (
@@ -60,11 +62,11 @@ export const ClassAiConsentPanel: React.FC<ClassAiConsentPanelProps> = ({ classe
           <div>
             <h3 className="text-base font-semibold text-ink">Persetujuan Fitur AI untuk Siswa per Kelas</h3>
             <p className="text-xs text-ink-muted mt-0.5">
-              Secara bawaan fitur AI siswa berstatus NONAKTIF. Satu sakelar ini mengatur akses AI Speaking Coach, Tutor Xiao Bao, dan Foto Kata untuk kelas terpilih.
+              Secara bawaan fitur AI siswa berstatus AKTIF agar AI Speaking Coach, Tutor Xiao Bao, dan Foto Kata langsung siap dipakai. Anda tetap dapat menonaktifkannya kapan saja per kelas.
             </p>
           </div>
           <Badge tone={draft.enabled ? 'success' : 'neutral'}>
-            {draft.enabled ? 'Aktif untuk kelas' : 'Nonaktif (bawaan)'}
+            {draft.enabled ? 'Aktif untuk kelas' : 'Dinonaktifkan'}
           </Badge>
         </div>
 

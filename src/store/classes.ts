@@ -229,23 +229,7 @@ export function cancelClass(classId: string, reason?: string): ClassEntity | nul
 
   const agendas = db.agendas.map((a) => {
     if (a.type !== 'live' || !a.classIds.includes(classId)) return a;
-    if (a.recurrence?.frequency === 'daily' || a.recurrence?.frequency === 'weekly') {
-      const prevEw = a.recurrence.excludedWeekdays || [];
-      return {
-        ...a,
-        recurrence: {
-          ...a.recurrence,
-          excludedWeekdays: [
-            ...prevEw.filter((ew) => ew.weekday !== weekday),
-            { weekday, fromDate, ...(cleanReason ? { reason: cleanReason } : {}) },
-          ],
-        },
-      };
-    }
-    if (a.date >= fromDate && parseLocalDate(a.date).getDay() === weekday) {
-      return { ...a, cancelled: true, cancelReason: cleanReason || a.cancelReason };
-    }
-    return a;
+    return { ...a, cancelled: true, cancelReason: cleanReason || a.cancelReason };
   });
 
   persistDb({ ...db, classes, agendas, notifications });
@@ -290,26 +274,7 @@ export function restoreClass(classId: string): ClassEntity | null {
 
   const agendas = db.agendas.map((a) => {
     if (a.type !== 'live' || !a.classIds.includes(classId)) return a;
-    if (a.recurrence?.frequency === 'daily' || a.recurrence?.frequency === 'weekly') {
-      const prevDates = a.recurrence.excludedDates || [];
-      const nextDates = prevDates.includes(dateStr) ? prevDates : [...prevDates, dateStr];
-      const nextReasons = {
-        ...(a.recurrence.excludedDateReasons || {}),
-        ...(cleanReason ? { [dateStr]: cleanReason } : {}),
-      };
-      return {
-        ...a,
-        recurrence: {
-          ...a.recurrence,
-          excludedDates: nextDates,
-          ...(Object.keys(nextReasons).length > 0 ? { excludedDateReasons: nextReasons } : {}),
-        },
-      };
-    }
-    if (a.date === dateStr) {
-      return { ...a, cancelled: true, cancelReason: cleanReason || a.cancelReason };
-    }
-    return a;
+    return { ...a, cancelled: false, cancelReason: undefined };
   });
 
   persistDb({ ...db, classes, agendas, notifications });

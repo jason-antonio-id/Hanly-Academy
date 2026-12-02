@@ -4,6 +4,7 @@ import { ConfirmModal } from '../ConfirmModal';
 import { useDb } from '../../store/db';
 import {
   deleteMyAiData,
+  getClassAiConsent,
   getStudentAiAcceptance,
   getStudentDailyUsage,
   revokeStudentAiAcceptance,
@@ -71,10 +72,39 @@ export const StudentAiPrivacyCard: React.FC<StudentAiPrivacyCardProps> = ({ stud
         <div className="space-y-2">
           <p className="text-xs font-semibold text-ink">Status Izin per Kelas</p>
           {enrolledClasses.length === 0 ? (
-            <p className="text-xs text-ink-subtle">Belum tergabung di kelas mana pun.</p>
+            (() => {
+              const globalAccepted = getStudentAiAcceptance(studentId, 'global');
+              return (
+                <div className="p-3 rounded-xl bg-surface border border-line flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-medium text-ink">Belajar Mandiri (Umum)</p>
+                    <p className="text-xs text-ink-muted">
+                      Layanan AI Gemini aktif · {globalAccepted ? 'Anda menyetujui' : 'Belum disetujui'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge tone={globalAccepted ? 'success' : 'neutral'}>
+                      {globalAccepted ? 'Aktif' : 'Menunggu persetujuan'}
+                    </Badge>
+                    {globalAccepted && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          revokeStudentAiAcceptance(studentId, 'global');
+                          showToast('Persetujuan AI mandiri dicabut.');
+                        }}
+                      >
+                        Cabut
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()
           ) : (
             enrolledClasses.map((cls) => {
-              const clsConsent = (db.classAiConsents || []).find((c) => c.classId === cls.id);
+              const clsConsent = getClassAiConsent(cls.id);
               const accepted = getStudentAiAcceptance(studentId, cls.id);
               return (
                 <div
@@ -84,13 +114,13 @@ export const StudentAiPrivacyCard: React.FC<StudentAiPrivacyCardProps> = ({ stud
                   <div>
                     <p className="text-sm font-medium text-ink">{cls.code} — {cls.name}</p>
                     <p className="text-xs text-ink-muted">
-                      {clsConsent?.enabled ? 'Diizinkan oleh pengajar' : 'Belum diaktifkan pengajar'} ·{' '}
+                      {clsConsent.enabled ? 'Diizinkan oleh pengajar' : 'Dinonaktifkan pengajar'} ·{' '}
                       {accepted ? 'Anda menyetujui' : 'Belum disetujui'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Badge tone={clsConsent?.enabled && accepted ? 'success' : 'neutral'}>
-                      {clsConsent?.enabled && accepted ? 'Aktif' : 'Nonaktif'}
+                    <Badge tone={clsConsent.enabled && accepted ? 'success' : 'neutral'}>
+                      {clsConsent.enabled && accepted ? 'Aktif' : 'Nonaktif'}
                     </Badge>
                     {accepted && (
                       <Button

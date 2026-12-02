@@ -1,5 +1,5 @@
 import React from 'react';
-import { AgendaEntity } from '../../store/db';
+import { AgendaEntity, ClassEntity } from '../../store/db';
 import { formatDateID, getWeekdayNameID, getWeeklySampleDates } from '../../lib/date';
 import { Button, FormField, Sheet, Textarea } from '../ui';
 
@@ -7,6 +7,7 @@ export type CancelAgendaScope = 'occurrence' | 'weekday' | 'series';
 
 interface CancelAgendaSheetProps {
   agenda: AgendaEntity | null;
+  classes?: ClassEntity[];
   reason: string;
   choice: CancelAgendaScope;
   onChangeReason: (reason: string) => void;
@@ -17,6 +18,7 @@ interface CancelAgendaSheetProps {
 
 export const CancelAgendaSheet: React.FC<CancelAgendaSheetProps> = ({
   agenda,
+  classes = [],
   reason,
   choice,
   onChangeReason,
@@ -24,13 +26,17 @@ export const CancelAgendaSheet: React.FC<CancelAgendaSheetProps> = ({
   onConfirm,
   onClose,
 }) => {
+  const linkedClass = agenda?.classIds?.[0]
+    ? classes.find((c) => c.id === agenda.classIds[0])
+    : undefined;
   const isRecurring = Boolean(
     agenda &&
       (agenda.recurrence?.frequency === 'weekly' ||
         agenda.recurrence?.frequency === 'daily' ||
         agenda.recurrenceSeriesId ||
         agenda.id.startsWith('rec-') ||
-        agenda.id.startsWith('recag-'))
+        agenda.id.startsWith('recag-') ||
+        (agenda.type === 'live' && (linkedClass?.recurrence?.days?.length || 0) > 0))
   );
 
   const shortDate = agenda ? formatDateID(agenda.date, { withDayName: false, shortMonth: true }) : '';

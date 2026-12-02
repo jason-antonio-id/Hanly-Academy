@@ -6,6 +6,7 @@ import {
   isVisibleTo,
   isAgendaVisibleToStudent,
   getStudentAttendanceStats,
+  getEffectiveClassTotalSessions,
 } from '../store/db';
 import { useAuth } from '../context/AuthContext';
 import { addDays, formatDateID, formatPostedAt, todayStr, toLocalDateStr } from '../lib/date';
@@ -194,7 +195,7 @@ export const SiswaKelasScreen: React.FC = () => {
                   nowHHmm <= a.end
               );
               const pctDone = cls.progress?.done || 0;
-              const pctTotal = cls.progress?.total || 12;
+              const pctTotal = getEffectiveClassTotalSessions(db, cls);
               return (
                 <Card
                   key={cls.id}

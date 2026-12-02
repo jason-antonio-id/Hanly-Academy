@@ -222,10 +222,14 @@ async function postToProxyWithRole(
     REQUEST_TIMEOUT_MS,
     signal
   );
+  const contentType = res.headers?.get?.('content-type') || '';
   if (!res.ok) {
     let bodyErr: { code?: string; message?: string; error?: string; retryAfterSec?: number } = {};
     try {
-      bodyErr = (await res.json()) as typeof bodyErr;
+      const rawText = await res.text();
+      if (rawText && !rawText.trimStart().startsWith('<')) {
+        bodyErr = JSON.parse(rawText) as typeof bodyErr;
+      }
     } catch {}
     const code = (bodyErr.code || (res.status === 429 ? 'rate_limited' : 'model_error')) as AiGatewayError['code'];
     throw new AiGatewayError(
@@ -237,7 +241,20 @@ async function postToProxyWithRole(
       }
     );
   }
-  return res.json();
+  const rawBody = await res.text();
+  const trimmed = rawBody.trimStart();
+  if (contentType.includes('text/html') || trimmed.startsWith('<!') || trimmed.startsWith('<html')) {
+    throw new AiGatewayError(
+      'model_error',
+      'Layanan Gemini API belum terhubung (server mengembalikan HTML, bukan JSON).',
+      { recoverable: true }
+    );
+  }
+  try {
+    return JSON.parse(rawBody);
+  } catch {
+    throw new AiGatewayError('model_error', 'Respons dari server AI tidak berbentuk JSON yang valid.');
+  }
 }
 
 const postToProxy = (path: string, payload: unknown, teacherId: string, signal?: AbortSignal) =>

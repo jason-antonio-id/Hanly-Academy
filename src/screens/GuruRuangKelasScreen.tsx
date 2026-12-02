@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   useDb,
@@ -35,7 +35,7 @@ export const GuruRuangKelasScreen: React.FC = () => {
     [db, resolvedClass, currentAgenda, today]
   );
 
-  const totalSessionsCount = Math.max(1, resolvedClass?.progress?.total || 12);
+  const totalSessionsCount = Math.max(1, sessionTiles.length);
   const currentSessionIndex = Math.min(totalSessionsCount, Math.max(1, resolvedClass?.progress?.done || 1));
 
   const initialSessionNum = useMemo(() => {
@@ -43,12 +43,16 @@ export const GuruRuangKelasScreen: React.FC = () => {
       const matched = sessionTiles.find((s) => s.date === currentAgenda.date);
       if (matched) return matched.num;
     }
-    return currentSessionIndex;
-  }, [currentAgenda?.date, sessionTiles, currentSessionIndex]);
+    return Math.min(totalSessionsCount, currentSessionIndex);
+  }, [currentAgenda?.date, sessionTiles, currentSessionIndex, totalSessionsCount]);
 
   const [selectedSessionNum, setSelectedSessionNum] = useState<number>(initialSessionNum);
   const [previewFile, setPreviewFile] = useState<FileAttachment | null>(null);
   const [activeSheet, setActiveSheet] = useState<GuruSheetType>('none');
+
+  useEffect(() => {
+    setSelectedSessionNum(initialSessionNum);
+  }, [agendaId, initialSessionNum]);
 
   const activeSessionTile = sessionTiles.find((s) => s.num === selectedSessionNum) || sessionTiles[0];
 
@@ -116,21 +120,28 @@ export const GuruRuangKelasScreen: React.FC = () => {
     reason: string,
     choice: 'occurrence' | 'weekday' | 'series' = 'occurrence'
   ) => {
-    const effectiveDate = currentAgenda.date || sessionDate;
+    const effectiveDate = activeSessionTile?.date || currentAgenda.date || sessionDate;
+    const isClassBound =
+      Boolean(resolvedClass) &&
+      (currentAgenda.id.startsWith('rec-') ||
+        currentAgenda.id.startsWith('live-') ||
+        currentAgenda.type === 'live');
+    const classTargetId = resolvedClass?.id || currentAgenda.classIds[0];
+
     if (choice === 'weekday') {
       const weekdayNum = parseLocalDate(effectiveDate).getDay();
-      if ((currentAgenda.id.startsWith('rec-') || currentAgenda.id.startsWith('live-')) && currentAgenda.classIds[0]) {
-        dbActions.cancelClassWeekday(currentAgenda.classIds[0], weekdayNum, effectiveDate, reason);
+      if (isClassBound && classTargetId) {
+        dbActions.cancelClassWeekday(classTargetId, weekdayNum, effectiveDate, reason);
       } else {
         const seriesId = currentAgenda.recurrenceSeriesId || currentAgenda.id;
         dbActions.cancelAgendaWeekday(seriesId, weekdayNum, effectiveDate, reason);
       }
-      showToast(`Seluruh jadwal setiap hari tersebut mulai ${effectiveDate} dibatalkan.`);
+      showToast(`Seluruh jadwal setiap hari tersebut mulai ${formatDateID(effectiveDate)} dibatalkan.`);
       return;
     }
     if (choice === 'series') {
-      if ((currentAgenda.id.startsWith('rec-') || currentAgenda.id.startsWith('live-')) && currentAgenda.classIds[0]) {
-        dbActions.cancelClass(currentAgenda.classIds[0], reason);
+      if (isClassBound && classTargetId) {
+        dbActions.cancelClass(classTargetId, reason);
         showToast('Seluruh jadwal kelas berulang dibatalkan dan notifikasi dikirim ke siswa.');
       } else {
         const seriesId = currentAgenda.recurrenceSeriesId || currentAgenda.id;
@@ -140,14 +151,30 @@ export const GuruRuangKelasScreen: React.FC = () => {
       return;
     }
     dbActions.cancelAgenda(
-      currentAgenda.date ? currentAgenda : { ...currentAgenda, date: sessionDate },
+      {
+        ...currentAgenda,
+        id: activeSessionTile?.agendaId || currentAgenda.id,
+        date: effectiveDate,
+      },
       reason
     );
-    showToast(`Sesi tanggal ${effectiveDate} dibatalkan dan notifikasi dikirim ke siswa.`);
+    showToast(`Sesi tanggal ${formatDateID(effectiveDate)} dibatalkan dan notifikasi dikirim ke siswa.`);
   };
 
-  const isCancelled = Boolean(currentAgenda.cancelled || resolvedClass?.cancelled);
-  const cancelReason = currentAgenda.cancelReason || resolvedClass?.cancelReason;
+  const isCancelled = Boolean(
+    resolvedClass?.cancelled ||
+      (activeSessionTile ? activeSessionTile.isCancelled : currentAgenda.cancelled)
+  );
+  const cancelReason =
+    activeSessionTile?.cancelReason || currentAgenda.cancelReason || resolvedClass?.cancelReason;
+
+  const effectiveTargetAgenda = {
+    ...currentAgenda,
+    id: activeSessionTile?.agendaId || currentAgenda.id,
+    date: sessionDate,
+    cancelled: isCancelled,
+    cancelReason,
+  };
 
   const quickActions: Array<{ id: GuruSheetType; label: string; icon: string }> = [
     { id: 'gradebook', label: 'Gradebook', icon: 'grading' },
@@ -161,7 +188,8 @@ export const GuruRuangKelasScreen: React.FC = () => {
       activeSheet={activeSheet}
       onClose={() => setActiveSheet('none')}
       onOpenSheet={(s) => setActiveSheet(s)}
-      currentAgenda={currentAgenda}
+      currentAgenda={effectiveTargetAgenda}
+      resolvedClass={resolvedClass}
       sessionDate={sessionDate}
       classmates={classmates}
       classQuizzes={classQuizzes}
@@ -187,17 +215,29 @@ export const GuruRuangKelasScreen: React.FC = () => {
     return (
       <div className="min-h-dvh bg-surface pb-12">
         <div className="bg-primary text-white pt-safe px-4 pt-3 pb-14">
-          <button
-            type="button"
-            onClick={() => {
-              if (window.history.length > 1) navigate(-1);
-              else navigate('/guru/kelas');
-            }}
-            className="min-h-[44px] -ml-1.5 px-1.5 inline-flex items-center gap-1 text-white font-semibold text-base cursor-pointer tap-press"
-          >
-            <span className="material-symbols-outlined text-[20px]">chevron_left</span>
-            <span>Ruang Kelas Pengajar</span>
-          </button>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (window.history.length > 1) navigate(-1);
+                else navigate('/guru/kelas');
+              }}
+              className="min-h-[44px] -ml-1.5 px-1.5 inline-flex items-center gap-1 text-white font-semibold text-base cursor-pointer tap-press"
+            >
+              <span className="material-symbols-outlined text-[20px]">chevron_left</span>
+              <span>Ruang Kelas Pengajar</span>
+            </button>
+            {!isCancelled && (
+              <button
+                type="button"
+                onClick={() => setActiveSheet('cancel')}
+                className="min-h-[36px] px-3 rounded-lg bg-danger/85 hover:bg-danger text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer tap-press shrink-0"
+              >
+                <span className="material-symbols-outlined text-[15px]">cancel</span>
+                <span>Batalkan</span>
+              </button>
+            )}
+          </div>
 
           <div className="mt-2 space-y-1">
             <p className="text-xs font-medium text-white/85">
@@ -271,6 +311,7 @@ export const GuruRuangKelasScreen: React.FC = () => {
             teacherName={teacherName}
             onSelectSessionNum={setSelectedSessionNum}
             onJoinRoom={() => showToast('Membuka ruang live pengajar.')}
+            onRequestCancel={!isCancelled ? () => setActiveSheet('cancel') : undefined}
             onPreviewFile={setPreviewFile}
             onOpenLibrary={() => navigate('/guru/materi')}
           />
@@ -380,6 +421,7 @@ export const GuruRuangKelasScreen: React.FC = () => {
               teacherName={teacherName}
               onSelectSessionNum={setSelectedSessionNum}
               onJoinRoom={() => showToast('Membuka ruang live pengajar.')}
+              onRequestCancel={!isCancelled ? () => setActiveSheet('cancel') : undefined}
               onPreviewFile={setPreviewFile}
               onOpenLibrary={() => navigate('/guru/materi')}
             />

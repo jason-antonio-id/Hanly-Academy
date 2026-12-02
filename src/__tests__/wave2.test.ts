@@ -19,6 +19,7 @@ import {
   getStudentAiAcceptance,
   purgeExpiredSpeakingData,
   requiresParentOrSchoolConsent,
+  revokeClassAiConsent,
   revokeStudentAiAcceptance,
   saveClassAiConsent,
   STUDENT_DAILY_LIMITS,
@@ -293,11 +294,13 @@ describe('AI Consent Tunggal, Kuota 40/hari, Retention 30 Hari, BM25, & Speaking
 
   it('menggunakan satu toggle "Fitur AI untuk siswa", memblokir kelas minor tanpa checkbox ortu/sekolah, & menghapus data AI', async () => {
     const db = getDbSnapshot();
-    expect(getClassAiConsent('cls-adult').enabled).toBe(false);
+    expect(getClassAiConsent('cls-adult').enabled).toBe(true);
     expect(requiresParentOrSchoolConsent('sma')).toBe(true);
     expect(requiresParentOrSchoolConsent('mahasiswa')).toBe(false);
 
     const smaClass = db.classes[1];
+    revokeClassAiConsent(smaClass);
+    expect(getClassAiConsent('cls-sma').enabled).toBe(false);
     expect(() =>
       saveClassAiConsent(smaClass, {
         enabled: true,

@@ -15,6 +15,7 @@ import { useAuth } from '../context/AuthContext';
 import { useAiRepo, useLessonRepo, useDb } from '../store';
 import type { AiReportEntity } from '../store/types';
 import { getTodayAiUsageCount } from '../services/ai';
+import { getClassAiConsent } from '../store/aiConsentStore';
 import { AiTransparencySheet, GUIDING_PRINCIPLE_TEXT } from '../components/ai/AiTransparencySheet';
 import { LessonWizardSheet } from '../components/ai/LessonWizardSheet';
 import { LessonEditorPane } from '../components/ai/LessonEditorPane';
@@ -40,7 +41,6 @@ export const GuruAiScreen: React.FC = () => {
   const aiSettings = aiRepo.getSettings();
   const aiEnabled = useDb((db) => db.aiSettings?.enabled ?? true);
   const classes = useDb((db) => db.classes);
-  const classConsents = useDb((db) => db.classAiConsents || []);
   const consentAudit = useDb((db) => db.aiConsentAudit || []);
   const tutorShares = useDb((db) => db.tutorShares || []);
   const tutorTopics = useMemo(
@@ -153,7 +153,7 @@ export const GuruAiScreen: React.FC = () => {
         items={[
           { id: 'pelajaran', label: 'Rancang Pelajaran', icon: 'edit_note', count: lessons.length },
           { id: 'soal', label: 'Buat Soal', icon: 'quiz', count: questionBank.length },
-          { id: 'izin', label: 'Izin AI Siswa', icon: 'lock_open', count: classConsents.filter((c) => c.enabled).length || undefined },
+          { id: 'izin', label: 'Izin AI Siswa', icon: 'lock_open', count: classes.filter((c) => getClassAiConsent(c.id).enabled).length || undefined },
           {
             id: 'transparansi',
             label: 'Riwayat & Transparansi',
@@ -310,7 +310,7 @@ export const GuruAiScreen: React.FC = () => {
           reports={reports}
           stats={stats}
           classes={classes}
-          classConsents={classConsents}
+          classConsents={classes.map((c) => getClassAiConsent(c.id))}
           consentAudit={consentAudit}
           tutorTopics={tutorTopics}
           tutorShares={tutorShares}

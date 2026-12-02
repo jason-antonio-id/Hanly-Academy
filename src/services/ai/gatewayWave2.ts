@@ -258,6 +258,8 @@ export async function requestSessionTitle(firstMessage: string, role: 'siswa' | 
       body: JSON.stringify({ firstMessage: firstMessage.slice(0, 300), role }),
     });
     if (!res.ok) return fallback;
+    const ctype = res.headers?.get?.('content-type') || '';
+    if (ctype.includes('text/html')) return fallback;
     const data = (await res.json()) as { title?: string };
     const clean = String(data.title || '').trim();
     return clean ? clean.split(/\s+/).slice(0, 6).join(' ') : fallback;
@@ -300,7 +302,10 @@ export async function streamServerAiChat(params: {
   if (!res.ok) {
     let errBody: { code?: string; message?: string; error?: string } = {};
     try {
-      errBody = (await res.json()) as typeof errBody;
+      const txt = await res.text();
+      if (txt && !txt.trimStart().startsWith('<')) {
+        errBody = JSON.parse(txt) as typeof errBody;
+      }
     } catch {}
     throw new AiGatewayError(
       (errBody.code as AiGatewayError['code']) || (res.status === 429 ? 'rate_limited' : 'model_error'),
@@ -308,9 +313,22 @@ export async function streamServerAiChat(params: {
     );
   }
 
-  const ctype = res.headers.get('content-type') || '';
+  const ctype = res.headers?.get?.('content-type') || '';
+  if (ctype.includes('text/html')) {
+    throw new AiGatewayError(
+      'model_error',
+      'Endpoint /api/ai/chat mengembalikan halaman HTML, bukan respons Gemini AI. Pastikan server API aktif.'
+    );
+  }
   if (!ctype.includes('text/event-stream') || !res.body) {
-    const json = await res.json();
+    const rawText = await res.text();
+    if (rawText.trimStart().startsWith('<')) {
+      throw new AiGatewayError(
+        'model_error',
+        'Endpoint /api/ai/chat mengembalikan HTML, bukan JSON Gemini AI.'
+      );
+    }
+    const json = JSON.parse(rawText);
     const parsed = parseAndValidateTutorOutput(json, citations);
     params.onToken(parsed.answer);
     return parsed;

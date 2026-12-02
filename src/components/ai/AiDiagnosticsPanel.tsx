@@ -8,7 +8,7 @@ import {
   probeAiServerHealth,
   resolveAiMode,
 } from '../../services/ai';
-import { STUDENT_DAILY_LIMITS } from '../../store/aiConsentStore';
+import { getClassAiConsent, STUDENT_DAILY_LIMITS } from '../../store/aiConsentStore';
 import { showToast } from '../../utils/toast';
 
 export type DiagnosticStatus = 'idle' | 'pass' | 'warn' | 'fail';
@@ -110,12 +110,15 @@ export async function runAllAiDiagnosticChecks(): Promise<DiagnosticCheckItem[]>
 
   // 5. Status Persetujuan AI Kelas
   const totalClasses = db.classes.length;
-  const enabledClasses = (db.classAiConsents || []).filter((c) => c.enabled).length;
+  const enabledClasses = db.classes.filter((c) => getClassAiConsent(c.id).enabled).length;
   checks.push({
     id: 'class_consent',
     label: '5. Status Izin AI Kelas',
-    status: enabledClasses > 0 ? 'pass' : 'warn',
-    detail: `${enabledClasses} dari ${totalClasses} kelas mengaktifkan fitur AI untuk siswa.`,
+    status: totalClasses === 0 || enabledClasses > 0 ? 'pass' : 'warn',
+    detail:
+      totalClasses === 0
+        ? 'Belum ada kelas terdaftar; mode AI belajar mandiri tetap aktif.'
+        : `${enabledClasses} dari ${totalClasses} kelas mengaktifkan fitur AI untuk siswa.`,
   });
 
   // 6. Kuota & Filter PII

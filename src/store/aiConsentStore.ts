@@ -39,13 +39,15 @@ export function getClassAiConsent(classId: string): ClassAiConsent {
   const db = getDbSnapshot();
   const existing = (db.classAiConsents || []).find((c) => c.classId === classId);
   if (existing) return existing;
+  const cls = db.classes.find((c) => c.id === classId);
+  const defaultEnabled = db.aiSettings?.enabled !== false && (cls ? cls.aiStudentFeatures !== false : true);
   return {
     classId,
-    enabled: false,
+    enabled: defaultEnabled,
     teacherChecklist: {
-      parentOrSchoolInformed: false,
-      privacyReviewed: false,
-      humanOversightAgreed: false,
+      parentOrSchoolInformed: defaultEnabled,
+      privacyReviewed: defaultEnabled,
+      humanOversightAgreed: defaultEnabled,
     },
     noticeVersion: AI_NOTICE_VERSION,
   };
@@ -127,10 +129,7 @@ export function getStudentClassesEnabledForFeature(
   const db = getDbSnapshot();
   if (db.aiSettings?.enabled === false) return [];
   const enrolled = db.classes.filter((c) => c.studentIds.includes(studentId));
-  return enrolled.filter((cls) => {
-    const consent = (db.classAiConsents || []).find((x) => x.classId === cls.id);
-    return Boolean(consent?.enabled);
-  });
+  return enrolled.filter((cls) => getClassAiConsent(cls.id).enabled);
 }
 
 export function getStudentAiAcceptance(studentId: string, classId: string): StudentAiAcceptance | null {
@@ -291,31 +290,50 @@ export function checkAndIncrementStudentQuota(
   feature: StudentAiFeatureKey,
   classId?: string
 ): { allowed: boolean; remaining: number; limit: number; reason?: string } {
-  const enabledClasses = getStudentClassesEnabledForFeature(studentId, feature);
-  const targetClassId = classId && enabledClasses.some((c) => c.id === classId)
-    ? classId
-    : enabledClasses[0]?.id;
-
-  if (!targetClassId) {
+  const db = getDbSnapshot();
+  if (db.aiSettings?.enabled === false) {
     return {
       allowed: false,
       remaining: 0,
       limit: STUDENT_DAILY_LIMITS[feature],
-      reason: 'Fitur AI untuk siswa belum diaktifkan oleh pengajar kelasmu.',
+      reason: 'Layanan AI dinonaktifkan sementara oleh pengajar.',
     };
   }
 
-  if (!getStudentAiAcceptance(studentId, targetClassId)) {
+  const enrolled = db.classes.filter((c) => c.studentIds.includes(studentId));
+  const enabledClasses = getStudentClassesEnabledForFeature(studentId, feature);
+
+  let targetScope = 'global';
+  let classIdForCap: string | undefined;
+
+  if (enrolled.length > 0) {
+    const resolvedClassId =
+      classId && enabledClasses.some((c) => c.id === classId)
+        ? classId
+        : enabledClasses[0]?.id;
+
+    if (!resolvedClassId) {
+      return {
+        allowed: false,
+        remaining: 0,
+        limit: STUDENT_DAILY_LIMITS[feature],
+        reason: 'Fitur AI untuk siswa sedang dinonaktifkan oleh pengajar kelasmu.',
+      };
+    }
+    targetScope = resolvedClassId;
+    classIdForCap = resolvedClassId;
+  }
+
+  if (!getStudentAiAcceptance(studentId, targetScope)) {
     return {
       allowed: false,
       remaining: 0,
       limit: STUDENT_DAILY_LIMITS[feature],
-      reason: 'Persetujuan privasi siswa belum disetujui untuk kelas ini.',
+      reason: 'Persetujuan privasi siswa belum disetujui untuk fitur ini.',
     };
   }
 
   const today = todayStr();
-  const db = getDbSnapshot();
   const usage = getStudentDailyUsage(studentId, today);
   const limit = STUDENT_DAILY_LIMITS[feature];
 
@@ -329,20 +347,22 @@ export function checkAndIncrementStudentQuota(
     };
   }
 
-  const classStudentRunsToday = (db.aiRuns || []).filter(
-    (r) =>
-      r.scope === 'siswa' &&
-      r.classId === targetClassId &&
-      r.createdAt.startsWith(today) &&
-      r.status === 'success'
-  ).length;
-  if (classStudentRunsToday >= CLASS_DAILY_STUDENT_AI_CAP) {
-    return {
-      allowed: false,
-      remaining: 0,
-      limit,
-      reason: 'Batas pemakaian AI harian tingkat kelas telah tercapai hari ini.',
-    };
+  if (classIdForCap) {
+    const classStudentRunsToday = (db.aiRuns || []).filter(
+      (r) =>
+        r.scope === 'siswa' &&
+        r.classId === classIdForCap &&
+        r.createdAt.startsWith(today) &&
+        r.status === 'success'
+    ).length;
+    if (classStudentRunsToday >= CLASS_DAILY_STUDENT_AI_CAP) {
+      return {
+        allowed: false,
+        remaining: 0,
+        limit,
+        reason: 'Batas pemakaian AI harian tingkat kelas telah tercapai hari ini.',
+      };
+    }
   }
 
   const nextFeatureCount = usedCount + 1;

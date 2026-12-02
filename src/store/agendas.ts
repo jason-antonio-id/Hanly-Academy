@@ -307,19 +307,15 @@ export function cancelAgendaSeries(seriesId: string, reason?: string) {
   }
 
   let classes = db.classes;
-  if (targetParent && targetParent.type === 'live' && targetParent.classIds.length > 0) {
+  if (cancelledParent && cancelledParent.type === 'live' && cancelledParent.classIds.length > 0) {
+    const nowStr = nowDateTimeStr();
     classes = db.classes.map((c) => {
-      if (!targetParent!.classIds.includes(c.id)) return c;
-      const prevExcluded = c.recurrence?.excludedWeekdays || [];
+      if (!cancelledParent!.classIds.includes(c.id)) return c;
       return {
         ...c,
-        recurrence: {
-          ...c.recurrence,
-          excludedWeekdays: [
-            ...prevExcluded.filter((ew) => ew.weekday !== weekday),
-            { weekday, fromDate, ...(cleanReason ? { reason: cleanReason } : {}) },
-          ],
-        },
+        cancelled: true,
+        cancelReason: cleanReason || c.cancelReason,
+        cancelledAt: c.cancelledAt || nowStr,
       };
     });
   }
@@ -411,7 +407,25 @@ export function cancelAgendaWeekday(
     });
   }
 
-  persistDb({ ...db, agendas, notifications });
+  let classes = db.classes;
+  if (targetParent && targetParent.type === 'live' && targetParent.classIds.length > 0) {
+    classes = db.classes.map((c) => {
+      if (!targetParent!.classIds.includes(c.id)) return c;
+      const prevExcluded = c.recurrence?.excludedWeekdays || [];
+      return {
+        ...c,
+        recurrence: {
+          ...c.recurrence,
+          excludedWeekdays: [
+            ...prevExcluded.filter((ew) => ew.weekday !== weekday),
+            { weekday, fromDate, ...(cleanReason ? { reason: cleanReason } : {}) },
+          ],
+        },
+      };
+    });
+  }
+
+  persistDb({ ...db, agendas, classes, notifications });
 }
 
 export function deleteAgenda(agendaId: string) {

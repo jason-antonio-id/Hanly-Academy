@@ -1,6 +1,6 @@
 import React from 'react';
 import { EDUCATION_LEVEL_LABELS, EducationLevel } from '../../store/db';
-import { Button, FormField, Input, Select, Sheet } from '../ui';
+import { Button, FormField, Input, Select, Sheet, Switch } from '../ui';
 
 interface ClassFormModalProps {
   isOpen: boolean;
@@ -17,6 +17,8 @@ interface ClassFormModalProps {
   endTime: string;
   startDate: string;
   untilDate: string;
+  totalSessions: number;
+  aiStudentFeatures: boolean;
   joinCode: string;
   joinMode: 'auto' | 'approval';
   onClose: () => void;
@@ -33,6 +35,8 @@ interface ClassFormModalProps {
   onChangeEndTime: (v: string) => void;
   onChangeStartDate: (v: string) => void;
   onChangeUntilDate: (v: string) => void;
+  onChangeTotalSessions: (v: number) => void;
+  onChangeAiStudentFeatures: (v: boolean) => void;
   onChangeJoinCode: (v: string) => void;
   onRandomizeJoinCode: () => void;
   onChangeJoinMode: (v: 'auto' | 'approval') => void;
@@ -55,6 +59,8 @@ export const ClassFormModal: React.FC<ClassFormModalProps> = ({
   endTime,
   startDate,
   untilDate,
+  totalSessions,
+  aiStudentFeatures,
   joinCode,
   joinMode,
   onClose,
@@ -71,6 +77,8 @@ export const ClassFormModal: React.FC<ClassFormModalProps> = ({
   onChangeEndTime,
   onChangeStartDate,
   onChangeUntilDate,
+  onChangeTotalSessions,
+  onChangeAiStudentFeatures,
   onChangeJoinCode,
   onRandomizeJoinCode,
   onChangeJoinMode,
@@ -184,7 +192,7 @@ export const ClassFormModal: React.FC<ClassFormModalProps> = ({
             </FormField>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
             <FormField label="Tanggal Mulai Kelas">
               <Input type="date" value={startDate} onChange={(e) => onChangeStartDate(e.target.value)} />
             </FormField>
@@ -196,7 +204,26 @@ export const ClassFormModal: React.FC<ClassFormModalProps> = ({
                 onChange={(e) => onChangeUntilDate(e.target.value)}
               />
             </FormField>
+            <FormField label="Jumlah Sesi (Pertemuan)" required hint="Ditampilkan di Ruang Kelas">
+              <Input
+                type="number"
+                min={1}
+                max={120}
+                value={totalSessions}
+                onChange={(e) => onChangeTotalSessions(Math.max(1, Number(e.target.value) || 1))}
+                required
+              />
+            </FormField>
           </div>
+        </div>
+
+        <div className="px-3.5 py-2 rounded-xl bg-canvas border border-line">
+          <Switch
+            checked={aiStudentFeatures}
+            onChange={onChangeAiStudentFeatures}
+            label="Aktifkan Fitur AI Siswa (Gemini)"
+            description="Mengizinkan Tutor Xiao Bao, AI Speaking Coach, dan Foto Kata untuk kelas ini."
+          />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-canvas border border-line">

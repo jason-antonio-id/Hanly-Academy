@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useDb, expandAgendasInRange } from '../store/db';
+import { useDb, expandAgendasInRange, getEffectiveClassTotalSessions } from '../store/db';
 import { getClassAiConsent } from '../store/aiConsentStore';
 import { Avatar } from '../components/Branding';
 import { todayStr, formatDateID } from '../lib/date';
@@ -153,7 +153,8 @@ export const GuruDashboardScreen: React.FC = () => {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {classes.slice(0, 4).map((c) => {
-                    const pct = c.progress.total > 0 ? Math.round((c.progress.done / c.progress.total) * 100) : 0;
+                    const effTotal = getEffectiveClassTotalSessions(db, c);
+                    const pct = effTotal > 0 ? Math.min(100, Math.round((c.progress.done / effTotal) * 100)) : 0;
                     return (
                       <div
                         key={c.id}

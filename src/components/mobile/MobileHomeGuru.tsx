@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   useDb,
   expandAgendasInRange,
+  getEffectiveClassTotalSessions,
   isNotificationVisibleTo,
 } from '../../store/db';
 import { TEACHER_SHORTCUTS, TEACHER_NAV } from '../../config/nav';
@@ -249,9 +250,10 @@ export const MobileHomeGuru: React.FC<MobileHomeGuruProps> = ({
             </div>
           ) : (
             db.classes.slice(0, 3).map((cls) => {
+              const effTotal = getEffectiveClassTotalSessions(db, cls);
               const pct = Math.min(
                 100,
-                Math.round(((cls.progress?.done || 0) / Math.max(1, cls.progress?.total || 12)) * 100)
+                Math.round(((cls.progress?.done || 0) / Math.max(1, effTotal)) * 100)
               );
               return (
                 <button

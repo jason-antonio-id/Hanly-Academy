@@ -7,6 +7,7 @@ import {
   FileAttachment,
   FlashcardCountsByType,
   QuizEntity,
+  computeScheduledSessionCount,
 } from '../../store/db';
 import { AnimatedCounter } from '../../lib/motion';
 import { formatPostedAt } from '../../lib/date';
@@ -83,7 +84,20 @@ export const SiswaDashboardSidebar: React.FC<SiswaDashboardSidebarProps> = ({
       >
         <div className="space-y-2.5">
           {enrolledClasses.map((cls) => {
-            const percent = Math.round((cls.progress.done / cls.progress.total) * 100) || 0;
+            const effTotal =
+              !cls.progress?.customTotal && cls.recurrence?.startDate && cls.recurrence?.until
+                ? Math.max(
+                    1,
+                    computeScheduledSessionCount(
+                      cls.recurrence.days || [],
+                      cls.recurrence.startDate,
+                      cls.recurrence.until,
+                      cls.recurrence.excludedDates,
+                      cls.recurrence.excludedWeekdays
+                    ) || cls.progress?.total || 1
+                  )
+                : Math.max(1, cls.progress?.total || 1);
+            const percent = Math.min(100, Math.round(((cls.progress?.done || 0) / effTotal) * 100) || 0);
             return (
               <Card key={cls.id} padding="md" className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -103,7 +117,7 @@ export const SiswaDashboardSidebar: React.FC<SiswaDashboardSidebarProps> = ({
 
                 <div className="flex items-center justify-between text-xs text-ink-muted">
                   <span>
-                    {cls.progress.done} / {cls.progress.total} Pertemuan
+                    {cls.progress.done} / {effTotal} Pertemuan
                   </span>
                   <span>{cls.studentIds.length} Siswa</span>
                 </div>

@@ -45,6 +45,11 @@ export async function probeAiServerHealth(force = false): Promise<ServerHealthPr
         serverHealthyCache = false;
         return { configured: true, ok: false, aiEnabled: false, latencyMs, error: `HTTP ${res.status}` };
       }
+      const ctype = res.headers?.get?.('content-type') || '';
+      if (ctype.includes('text/html')) {
+        serverHealthyCache = false;
+        return { configured: true, ok: false, aiEnabled: false, latencyMs, error: 'HTML fallback returned instead of JSON' };
+      }
       const data = (await res.json()) as { ok?: boolean; aiEnabled?: boolean; model?: string };
       const ok = Boolean(data?.ok);
       serverHealthyCache = ok;

@@ -25,6 +25,7 @@ interface GuruRuangSheetsProps {
   onClose: () => void;
   onOpenSheet: (sheet: GuruSheetType) => void;
   currentAgenda: AgendaEntity;
+  resolvedClass?: import('../../store/db').ClassEntity | null;
   sessionDate: string;
   classmates: StudentEntity[];
   classQuizzes: QuizEntity[];
@@ -42,6 +43,7 @@ export const GuruRuangSheets: React.FC<GuruRuangSheetsProps> = ({
   onClose,
   onOpenSheet,
   currentAgenda,
+  resolvedClass,
   sessionDate,
   classmates,
   classQuizzes,
@@ -62,9 +64,10 @@ export const GuruRuangSheets: React.FC<GuruRuangSheetsProps> = ({
       currentAgenda.recurrenceSeriesId ||
       currentAgenda.id.startsWith('rec-') ||
       currentAgenda.id.startsWith('recag-') ||
-      currentAgenda.id.startsWith('live-')
+      currentAgenda.id.startsWith('live-') ||
+      (resolvedClass?.recurrence?.days?.length || 0) > 0
   );
-  const effectiveDate = currentAgenda.date || sessionDate;
+  const effectiveDate = sessionDate || currentAgenda.date;
   const shortDate = formatDateID(effectiveDate, { withDayName: false, shortMonth: true });
   const weekdayName = getWeekdayNameID(effectiveDate);
   const sampleDates = getWeeklySampleDates(effectiveDate, 4).join(', ');

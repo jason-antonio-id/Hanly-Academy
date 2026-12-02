@@ -45,25 +45,48 @@ export const StudentAiGate: React.FC<StudentAiGateProps> = ({ feature, featureTi
   }, [db.students, user]);
 
   const studentId = student?.id || user?.studentId || user?.id || '';
+  const globalAiDisabled = db.aiSettings?.enabled === false;
+  const enrolledClasses = useMemo(
+    () => db.classes.filter((c) => c.studentIds.includes(studentId)),
+    [db.classes, studentId]
+  );
   const enabledClasses = useMemo(
     () => getStudentClassesEnabledForFeature(studentId, feature),
-    [studentId, feature, db.classAiConsents, db.aiSettings, refreshTick]
+    [studentId, feature, db.classes, db.classAiConsents, db.aiSettings, refreshTick]
   );
 
   const primaryClass = enabledClasses[0];
-  const acceptance = primaryClass ? getStudentAiAcceptance(studentId, primaryClass.id) : null;
+  const scopeId = primaryClass?.id || 'global';
+  const scopeLabel = primaryClass ? `Kelas ${primaryClass.code}` : 'Belajar Mandiri';
+  const acceptance = !globalAiDisabled ? getStudentAiAcceptance(studentId, scopeId) : null;
   const usage = getStudentDailyUsage(studentId);
   const dailyLimit = STUDENT_DAILY_LIMITS[feature];
   const remainingQuota = Math.max(0, dailyLimit - (usage[feature] || 0));
 
-  if (!primaryClass) {
+  if (globalAiDisabled) {
     return (
       <Card padding="lg" className="max-w-xl mx-auto text-center space-y-3 my-4">
         <span className="material-symbols-outlined text-[32px] text-ink-subtle">lock</span>
-        <h2 className="text-base font-semibold text-ink">Fitur ini belum diaktifkan oleh Laoshi</h2>
+        <h2 className="text-base font-semibold text-ink">Layanan AI sedang dinonaktifkan sementara</h2>
         <p className="text-sm text-ink-muted leading-relaxed">
-          {featureTitle} hanya tersedia apabila pengajar kelas mengaktifkannya setelah meninjau kebijakan privasi.
-          Anda tetap dapat belajar mandiri lewat Materi, Flashcard, dan Latihan Soal.
+          {featureTitle} sedang dinonaktifkan sementara oleh pengelola sistem. Anda tetap dapat belajar mandiri lewat Materi, Flashcard, dan Latihan Soal.
+        </p>
+        <div className="flex justify-center pt-1">
+          <Button variant="secondary" onClick={() => navigate('/siswa')}>
+            Kembali ke Beranda
+          </Button>
+        </div>
+      </Card>
+    );
+  }
+
+  if (enrolledClasses.length > 0 && !primaryClass) {
+    return (
+      <Card padding="lg" className="max-w-xl mx-auto text-center space-y-3 my-4">
+        <span className="material-symbols-outlined text-[32px] text-ink-subtle">lock</span>
+        <h2 className="text-base font-semibold text-ink">Fitur ini sedang dinonaktifkan oleh Laoshi</h2>
+        <p className="text-sm text-ink-muted leading-relaxed">
+          {featureTitle} saat ini dinonaktifkan untuk kelas Anda. Anda tetap dapat belajar mandiri lewat Materi, Flashcard, dan Latihan Soal.
         </p>
         <div className="flex flex-wrap justify-center gap-2 pt-1">
           <Button variant="secondary" onClick={() => navigate('/siswa')}>
@@ -96,7 +119,7 @@ export const StudentAiGate: React.FC<StudentAiGateProps> = ({ feature, featureTi
           <div className="space-y-1">
             <h2 className="text-base font-semibold text-ink">Pemberitahuan Privasi {featureTitle}</h2>
             <p className="text-xs text-ink-muted">
-              Kelas {primaryClass.code} mengizinkan penggunaan fitur ini secara sukarela.
+              {scopeLabel} mengizinkan penggunaan fitur AI Gemini ini secara sukarela.
             </p>
           </div>
         </div>
@@ -114,7 +137,7 @@ export const StudentAiGate: React.FC<StudentAiGateProps> = ({ feature, featureTi
           <Button
             icon="check"
             onClick={() => {
-              acceptStudentAiNotice(studentId, primaryClass.id);
+              acceptStudentAiNotice(studentId, scopeId);
               setRefreshTick((n) => n + 1);
             }}
           >
@@ -130,7 +153,7 @@ export const StudentAiGate: React.FC<StudentAiGateProps> = ({ feature, featureTi
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface border border-line text-xs">
         <div className="flex flex-wrap items-center gap-2 text-ink-muted">
           <span className="material-symbols-outlined text-[16px] text-primary">verified_user</span>
-          <span>Kelas {primaryClass.code} · ID Samaran Aktif</span>
+          <span>{scopeLabel} · ID Samaran Aktif</span>
         </div>
         <div className="flex items-center gap-2">
           <Badge tone={remainingQuota > 0 ? 'neutral' : 'warning'}>
@@ -148,9 +171,9 @@ export const StudentAiGate: React.FC<StudentAiGateProps> = ({ feature, featureTi
 
       {children({
         studentId,
-        classId: primaryClass.id,
-        hskLevel: primaryClass.level || student?.hskLevel || 'HSK 2',
-        pseudonymId: buildStudentPseudonym(studentId, primaryClass.id),
+        classId: primaryClass?.id || '',
+        hskLevel: primaryClass?.level || student?.hskLevel || 'HSK 2',
+        pseudonymId: buildStudentPseudonym(studentId, scopeId),
         remainingQuota,
         dailyLimit,
       })}
