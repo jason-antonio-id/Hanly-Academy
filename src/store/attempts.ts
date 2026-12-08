@@ -6,7 +6,7 @@ import {
 } from './types';
 import { getDbSnapshot, persistDb } from './persistence';
 import { computeQuizScore } from './selectors';
-import { filterApprovedStudentQuestions } from './aiStore';
+import { getGradableQuestions } from './aiStore';
 import { nowDateTimeStr } from '../lib/date';
 import { createUniqueId } from '../lib/id';
 import { isSupabaseConfigured } from '../lib/supabase/client';
@@ -14,10 +14,13 @@ import { isSupabaseConfigured } from '../lib/supabase/client';
 export function createAttempt(quizId: string, studentId: string): AttemptEntity {
   const db = getDbSnapshot();
   const quiz = db.quizzes.find((q) => q.id === quizId);
-  const limitMinutes = quiz?.timeLimitMinutes || 20;
+  const limitMinutes = quiz?.timeLimitMinutes ?? 20;
 
   const startedAt = new Date().toISOString();
-  const deadline = new Date(Date.now() + limitMinutes * 60 * 1000).toISOString();
+  const deadline =
+    limitMinutes > 0
+      ? new Date(Date.now() + limitMinutes * 60 * 1000).toISOString()
+      : startedAt;
 
   const newAttempt: AttemptEntity = {
     id: createUniqueId('att'),
@@ -62,20 +65,23 @@ export function submitAttempt(
   const db = getDbSnapshot();
   const attempt = db.attempts.find((a) => a.id === attemptId);
   if (!attempt) return;
+  if (attempt.status !== 'berjalan') return attempt;
 
   const quiz = db.quizzes.find((q) => q.id === attempt.quizId);
   const student = db.students.find((s) => s.id === attempt.studentId);
+  const gradableQuestions = getGradableQuestions(quiz);
   const hasServerKeys = Boolean(
     quiz &&
       isSupabaseConfigured &&
-      quiz.questions.length > 0 &&
-      quiz.questions.every((q) => q.correctIndex === -1)
+      gradableQuestions.length > 0 &&
+      gradableQuestions.every((q) => q.correctIndex === -1)
   );
   const result =
     quiz && !hasServerKeys
-      ? computeQuizScore({ questions: filterApprovedStudentQuestions(quiz.questions) }, answers)
+      ? computeQuizScore({ questions: gradableQuestions }, answers)
       : { score: 0, totalPoints: 0, percentage: 0, sectionStats: undefined };
 
+  const isAfterGrading = quiz?.showAnswersAfter === 'after-grading';
   const submittedAt = new Date().toISOString();
   const updatedAttempt: AttemptEntity = {
     ...attempt,
@@ -89,6 +95,7 @@ export function submitAttempt(
     sectionStats: result.sectionStats,
     submittedAt,
     status: 'dikirim',
+    releasedAt: undefined,
     ...(options?.dikerjakanOffline ? { dikerjakanOffline: true } : {}),
   };
 
@@ -98,7 +105,9 @@ export function submitAttempt(
       id: createUniqueId('notif'),
       audience: { role: 'guru' as const },
       title: `Lembar Ujian Masuk: ${student?.name || 'Siswa'}`,
-      body: `Menyelesaikan "${quiz?.title || 'Kuis'}" dengan skor ${result.percentage}%. Menunggu penilaian.`,
+      body: isAfterGrading
+        ? `Menyelesaikan "${quiz?.title || 'Kuis'}". Menunggu penilaian dan rilis nilai.`
+        : `Menyelesaikan "${quiz?.title || 'Kuis'}" dengan skor ${result.percentage}%. Menunggu tinjauan.`,
       type: 'nilai' as const,
       link: '/guru/penilaian',
       createdAt: nowDateTimeStr(),
@@ -123,7 +132,7 @@ export function gradeAttempt(
 
   const student = db.students.find((s) => s.id === attempt.studentId);
   const quiz = db.quizzes.find((q) => q.id === attempt.quizId);
-  const studentQuestions = quiz ? filterApprovedStudentQuestions(quiz.questions) : [];
+  const studentQuestions = getGradableQuestions(quiz);
   const autoResult = quiz
     ? computeQuizScore({ questions: studentQuestions }, attempt.answers)
     : {

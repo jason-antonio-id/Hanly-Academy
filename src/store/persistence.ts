@@ -6,9 +6,14 @@ import {
 import { normalizeTargetSpec } from './selectors';
 import { dedupeById } from '../lib/id';
 import { isApplyingRemoteSync, notifyPersistenceMutation } from '../lib/sync/status';
+import {
+  resetAllTombstonesInMemory,
+  stripLegacyMarketSimData,
+} from '../lib/supabase/repos/syncTombstones';
 
 export const STORAGE_KEY = 'hanly.db.v2';
 const MIGRATION_KEY = 'hanly.migration.v3';
+export const HANLY_SYNC_CHANNEL = 'hanly-sync';
 
 export function createEmptyDatabase(): HanlyDatabase {
   return {
@@ -148,12 +153,28 @@ export function normalizeAndSyncDb(parsed: HanlyDatabase): HanlyDatabase {
   next.tutorSessions = dedupeById(next.tutorSessions || []);
   next.tutorMessages = dedupeById(next.tutorMessages || []);
 
+  const sanitized = stripLegacyMarketSimData(next);
+  if (
+    (sanitized.lessonPlans || []).length !== next.lessonPlans.length ||
+    sanitized.materials.length !== next.materials.length ||
+    (sanitized.questionBank || []).length !== next.questionBank.length ||
+    sanitized.quizzes.length !== next.quizzes.length ||
+    (sanitized.tutorSessions || []).length !== next.tutorSessions.length ||
+    (sanitized.tutorMessages || []).length !== next.tutorMessages.length ||
+    (sanitized.tutorShares || []).length !== next.tutorShares.length ||
+    (sanitized.speakingRecords || []).length !== next.speakingRecords.length ||
+    sanitized.flashcards.length !== next.flashcards.length ||
+    (sanitized.aiRuns || []).length !== next.aiRuns.length
+  ) {
+    mutated = true;
+  }
+
   if (mutated) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitized));
     } catch {}
   }
-  return next;
+  return sanitized;
 }
 
 let currentDb: HanlyDatabase = (() => {
@@ -207,7 +228,31 @@ function reloadFromStorage() {
   } catch {}
 }
 
+let localBroadcastChannel: BroadcastChannel | null = null;
+function getLocalBroadcastChannel(): BroadcastChannel | null {
+  if (typeof BroadcastChannel === 'undefined') return null;
+  if (!localBroadcastChannel) {
+    try {
+      localBroadcastChannel = new BroadcastChannel(HANLY_SYNC_CHANNEL);
+      localBroadcastChannel.addEventListener('message', (event) => {
+        const type = (event.data as { type?: string } | undefined)?.type;
+        if (type === 'local_db_updated') {
+          reloadFromStorage();
+        } else if (type === 'wiped') {
+          currentDb = createEmptyDatabase();
+          lastSerializedDb = null;
+          notifyAll();
+        }
+      });
+    } catch {
+      return null;
+    }
+  }
+  return localBroadcastChannel;
+}
+
 if (typeof window !== 'undefined') {
+  getLocalBroadcastChannel();
   window.addEventListener('storage', (e) => {
     if (e.key === STORAGE_KEY) reloadFromStorage();
   });
@@ -229,12 +274,126 @@ export function persistDb(next: HanlyDatabase) {
   } catch {}
   if (!isApplyingRemoteSync()) {
     notifyPersistenceMutation(prev, next);
+    try {
+      getLocalBroadcastChannel()?.postMessage({ type: 'local_db_updated', at: Date.now() });
+    } catch {}
   }
   notifyAll();
 }
 
 export function getDbSnapshot(): HanlyDatabase {
   return currentDb;
+}
+
+export async function wipeAllHanlyData(options?: { reload?: boolean }): Promise<void> {
+  const [{ isSupabaseConfigured, supabase }, { showToast }, { resetSyncBridgeStateForWipe, wipeAllGuruServerData }] =
+    await Promise.all([
+      import('../lib/supabase/client'),
+      import('../utils/toast'),
+      import('../lib/supabase/repos/syncBridge'),
+    ]);
+
+  // 1. Delete server data FIRST when Supabase is configured and current user is a teacher
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data: sessionData, error: sessErr } = await supabase.auth.getSession();
+      if (sessErr) {
+        throw new Error(sessErr.message);
+      }
+      const sessionUser = sessionData.session?.user;
+      if (sessionUser) {
+        const { data: profile, error: profErr } = await supabase
+          .from('profiles')
+          .select('role')
+          .eq('id', sessionUser.id)
+          .maybeSingle();
+        if (profErr) {
+          throw new Error(profErr.message);
+        }
+        if (profile?.role === 'guru') {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            throw new Error('Perangkat sedang offline. Sambungkan internet untuk menghapus data server.');
+          }
+          await wipeAllGuruServerData(sessionUser.id);
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menghapus data di server.';
+      showToast(`Gagal menghapus data server: ${msg}`);
+      throw err;
+    }
+  }
+
+  // 2. Clear all Hanly localStorage keys (without wiping non-hanly keys unless prefixed)
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k) continue;
+        if (
+          k === STORAGE_KEY ||
+          k === MIGRATION_KEY ||
+          k.startsWith('hanly_deleted_classes_v1_') ||
+          k.startsWith('hanly_sim_cleared_v1_') ||
+          k.startsWith('hanly_tombstones_v1_') ||
+          k.startsWith('hanly')
+        ) {
+          keysToRemove.push(k);
+        }
+      }
+      for (const k of keysToRemove) {
+        localStorage.removeItem(k);
+      }
+    } catch {}
+  }
+
+  // 3. Clear IndexedDB stores (outbox, per-user cache, offline AI queue, offline materials, blobs)
+  const [outboxMod, sharedMod, aiQueueMod, offlineMatMod, blobsMod] = await Promise.all([
+    import('../lib/sync/outboxIdb'),
+    import('../lib/supabase/repos/shared'),
+    import('../lib/sync/offlineAiQueue'),
+    import('../lib/sync/offlineMaterials'),
+    import('../utils/idb'),
+  ]);
+
+  await Promise.allSettled([
+    outboxMod.clearOutboxStore(),
+    sharedMod.clearPerUserCache(),
+    aiQueueMod.clearOfflineAiQueue(),
+    offlineMatMod.clearOfflineMaterialsCache(),
+    blobsMod.clearAllBlobs(),
+  ]);
+
+  // 4. Clear vite-plugin-pwa service worker caches and unregister registrations
+  if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+    try {
+      const cacheKeys = await caches.keys();
+      await Promise.allSettled(cacheKeys.map((key) => caches.delete(key)));
+    } catch {}
+  }
+  if (typeof navigator !== 'undefined' && navigator.serviceWorker?.getRegistrations) {
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.allSettled(regs.map((r) => r.unregister()));
+    } catch {}
+  }
+
+  // 5. Reset in-memory tombstones, sync bridge state, and currentDb
+  resetAllTombstonesInMemory();
+  await resetSyncBridgeStateForWipe().catch(() => {});
+  currentDb = createEmptyDatabase();
+  lastSerializedDb = null;
+  notifyAll();
+
+  try {
+    getLocalBroadcastChannel()?.postMessage({ type: 'wiped', at: Date.now() });
+  } catch {}
+
+  // 6. Reload into clean empty state
+  if (options?.reload !== false && typeof window !== 'undefined' && window.location?.reload) {
+    window.location.reload();
+  }
 }
 
 let cachedWrapper: { db: HanlyDatabase } | null = null;

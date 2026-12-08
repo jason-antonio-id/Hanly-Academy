@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useDb, dbActions, TeacherNoteEntity } from '../store/db';
 import { Avatar } from '../components/Branding';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -19,17 +19,28 @@ import {
   Switch,
 } from '../components/ui';
 
+function stripHtmlPreview(raw: string): string {
+  return (raw || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export const GuruCatatanScreen: React.FC = () => {
   const { db } = useDb();
   const teacherNotes = db.teacherNotes;
   const students = db.students;
   const classes = db.classes;
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [selectedClassFilter, setSelectedClassFilter] = useState('ALL');
   const [selectedStudentId, setSelectedStudentId] = useState<string>(students[0]?.id || '');
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [detailNoteId, setDetailNoteId] = useState<string | null>(null);
+  const handledBukaRef = useRef<string | null>(null);
 
   const [noteStudentId, setNoteStudentId] = useState<string>(students[0]?.id || '');
   const [category, setCategory] = useState('Akademik');
@@ -37,7 +48,65 @@ export const GuruCatatanScreen: React.FC = () => {
   const [visibleToStudent, setVisibleToStudent] = useState(true);
   const [noteToDelete, setNoteToDelete] = useState<TeacherNoteEntity | null>(null);
 
-  const pinyinChars = ['ā', 'á', 'ǎ', 'à', 'ō', 'ó', 'ǒ', 'ò', 'ē', 'é', 'ě', 'è', 'ī', 'í', 'ǐ', 'ì', 'ū', 'ú', 'ǔ', 'ù', 'ǖ', 'ǘ', 'ǚ', 'ǜ', '把字句', '被字句'];
+  const bukaId = searchParams.get('buka');
+  useEffect(() => {
+    if (!bukaId || handledBukaRef.current === bukaId) return;
+    const match = teacherNotes.find((n) => n.id === bukaId);
+    if (match) {
+      handledBukaRef.current = bukaId;
+      setSelectedStudentId(match.studentId);
+      setDetailNoteId(match.id);
+    }
+  }, [bukaId, teacherNotes]);
+
+  const closeDetailSheet = () => {
+    setDetailNoteId(null);
+    handledBukaRef.current = null;
+    if (searchParams.has('buka')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('buka');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  const detailNote = useMemo(
+    () => (detailNoteId ? teacherNotes.find((n) => n.id === detailNoteId) || null : null),
+    [detailNoteId, teacherNotes]
+  );
+
+  const detailStudent = useMemo(
+    () => (detailNote ? students.find((s) => s.id === detailNote.studentId) || null : null),
+    [detailNote, students]
+  );
+
+  const pinyinChars = [
+    'ā',
+    'á',
+    'ǎ',
+    'à',
+    'ō',
+    'ó',
+    'ǒ',
+    'ò',
+    'ē',
+    'é',
+    'ě',
+    'è',
+    'ī',
+    'í',
+    'ǐ',
+    'ì',
+    'ū',
+    'ú',
+    'ǔ',
+    'ù',
+    'ǖ',
+    'ǘ',
+    'ǚ',
+    'ǜ',
+    '把字句',
+    '被字句',
+  ];
 
   const filteredStudents = students.filter((s) => {
     if (selectedClassFilter === 'ALL') return true;
@@ -88,6 +157,7 @@ export const GuruCatatanScreen: React.FC = () => {
 
   const handleDeleteConfirm = () => {
     if (noteToDelete) {
+      if (detailNoteId === noteToDelete.id) closeDetailSheet();
       dbActions.deleteTeacherNote(noteToDelete.id);
       showToast('Catatan siswa telah dihapus.');
       setNoteToDelete(null);
@@ -157,11 +227,14 @@ export const GuruCatatanScreen: React.FC = () => {
                   <Avatar name={activeStudent.name} size="md" />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-base font-semibold text-ink truncate">{activeStudent.name}</h2>
+                      <h2 className="text-base font-semibold text-ink truncate">
+                        {activeStudent.name}
+                      </h2>
                       {activeStudent.hanzi && (
-                        <span className="font-chinese text-sm text-ink-muted">({activeStudent.hanzi})</span>
+                        <span className="font-chinese text-sm text-ink-muted">
+                          ({activeStudent.hanzi})
+                        </span>
                       )}
-                      {activeStudent.hskLevel && <Badge tone="primary">{activeStudent.hskLevel}</Badge>}
                     </div>
                     {activeStudent.univ && (
                       <p className="text-xs text-ink-muted truncate mt-0.5">{activeStudent.univ}</p>
@@ -218,11 +291,19 @@ export const GuruCatatanScreen: React.FC = () => {
                         <span className="text-xs text-ink-subtle tabular-nums">{note.createdAt}</span>
                       </div>
 
-                      <div className="text-sm text-ink leading-relaxed bg-surface p-3.5 rounded-lg border border-line">
-                        <RichText html={note.body} />
-                      </div>
+                      <p className="text-xs text-ink-muted leading-relaxed line-clamp-2">
+                        {stripHtmlPreview(note.body)}
+                      </p>
 
-                      <div className="flex items-center justify-end gap-2 pt-1">
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon="visibility"
+                          onClick={() => setDetailNoteId(note.id)}
+                        >
+                          Lihat Detail
+                        </Button>
                         <Button variant="ghost" size="sm" onClick={() => openEditModal(note)}>
                           Edit
                         </Button>
@@ -238,6 +319,60 @@ export const GuruCatatanScreen: React.FC = () => {
           )}
         </div>
       </div>
+
+      <Sheet
+        isOpen={Boolean(detailNote)}
+        onClose={closeDetailSheet}
+        title={detailStudent ? `Catatan · ${detailStudent.name}` : 'Detail Catatan Bimbingan'}
+        subtitle={detailNote ? `${detailNote.category} · ${detailNote.createdAt}` : undefined}
+        maxWidth="max-w-lg"
+        footer={
+          detailNote ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon="edit"
+                  onClick={() => {
+                    closeDetailSheet();
+                    openEditModal(detailNote);
+                  }}
+                >
+                  Edit
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon="delete"
+                  onClick={() => setNoteToDelete(detailNote)}
+                >
+                  Hapus
+                </Button>
+              </div>
+              <Button size="sm" variant="ghost" onClick={closeDetailSheet}>
+                Tutup
+              </Button>
+            </div>
+          ) : undefined
+        }
+      >
+        {detailNote && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Badge tone="primary">{detailNote.category}</Badge>
+              <Badge tone={detailNote.visibleToStudent ? 'success' : 'neutral'}>
+                {detailNote.visibleToStudent ? 'Tampak di Portal Siswa' : 'Catatan Privat Guru'}
+              </Badge>
+              <span className="text-ink-muted ml-auto">{detailNote.createdAt}</span>
+            </div>
+
+            <div className="p-4 rounded-xl bg-canvas border border-line text-sm text-ink leading-relaxed">
+              <RichText html={detailNote.body} />
+            </div>
+          </div>
+        )}
+      </Sheet>
 
       <Sheet
         isOpen={showAddModal}
@@ -264,7 +399,8 @@ export const GuruCatatanScreen: React.FC = () => {
             >
               {students.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name}{s.univ ? ` (${s.univ})` : ''}
+                  {s.name}
+                  {s.univ ? ` (${s.univ})` : ''}
                 </option>
               ))}
             </Select>

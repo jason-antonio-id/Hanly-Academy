@@ -28,6 +28,7 @@ import {
   MAX_FREE_TEXT_CHARS,
   sanitizeFreeTextForPrompt,
   AiQuestionBatchOutput,
+  runSimulatedQuestionsBatch,
 } from '../../services/ai';
 import { nowDateTimeStr } from '../../lib/date';
 import { QuestionReviewCard } from './QuestionReviewCard';
@@ -68,7 +69,7 @@ export const QuestionGeneratorView: React.FC<QuestionGeneratorViewProps> = ({
 
   const [subMode, setSubMode] = useState<'generate' | 'bank'>('generate');
   const [selectedLessonId, setSelectedLessonId] = useState<string>(initialLesson?.id || '');
-  const [topic, setTopic] = useState(initialLesson?.topic || 'Berbelanja di Pasar');
+  const [topic, setTopic] = useState(initialLesson?.topic || 'Komunikasi Rapat & Dunia Kerja');
   const [sourceText, setSourceText] = useState('');
   const [hskLevel, setHskLevel] = useState(initialLesson?.hskLevel || 'HSK 3');
   const [educationLevel, setEducationLevel] = useState<EducationLevel>(
@@ -126,7 +127,7 @@ export const QuestionGeneratorView: React.FC<QuestionGeneratorViewProps> = ({
     });
   };
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (source: 'gemini' | 'simulation' = 'gemini') => {
     if (!topic.trim()) {
       setErrorInfo({ message: 'Topik soal wajib diisi.' });
       return;
@@ -139,25 +140,26 @@ export const QuestionGeneratorView: React.FC<QuestionGeneratorViewProps> = ({
 
     try {
       const hardPct = Math.max(0, 100 - easyPct - mediumPct);
-      const result = await aiGateway.generateQuestions(
-        {
-          topic: sanitizeFreeTextForPrompt(topic),
-          lessonPlanId: selectedLessonId || undefined,
-          sourceMaterialText: sanitizeFreeTextForPrompt(sourceText) || undefined,
-          hskLevel,
-          educationLevel,
-          count,
-          sections,
-          allowedKinds,
-          difficultyMix: { easy: easyPct, medium: mediumPct, hard: hardPct },
-          includePinyin,
-          includeExplanation,
-          existingStems: questionBank
-            .map((q) => q.sentenceChinese || q.stemHanzi || '')
-            .filter(Boolean),
-        },
-        { signal: controller.signal, teacherId }
-      );
+      const payload = {
+        topic: sanitizeFreeTextForPrompt(topic),
+        lessonPlanId: selectedLessonId || undefined,
+        sourceMaterialText: sanitizeFreeTextForPrompt(sourceText) || undefined,
+        hskLevel,
+        educationLevel,
+        count,
+        sections,
+        allowedKinds,
+        difficultyMix: { easy: easyPct, medium: mediumPct, hard: hardPct },
+        includePinyin,
+        includeExplanation,
+        existingStems: questionBank
+          .map((q) => q.sentenceChinese || q.stemHanzi || '')
+          .filter(Boolean),
+      };
+      const result =
+        source === 'simulation'
+          ? await runSimulatedQuestionsBatch(payload, { teacherId })
+          : await aiGateway.generateQuestions(payload, { signal: controller.signal, teacherId });
       setQueue(result.data.questions);
       setReviewSummary(result.data.review.overallSummary);
     } catch (err) {
@@ -203,28 +205,29 @@ export const QuestionGeneratorView: React.FC<QuestionGeneratorViewProps> = ({
     });
   };
 
-  const handleRegenerateSingle = async (idx: number) => {
+  const handleRegenerateSingle = async (idx: number, source: 'gemini' | 'simulation' = 'gemini') => {
     const target = queue[idx];
     if (!target) return;
     setRegenIdx(idx);
     try {
-      const res = await aiGateway.generateQuestions(
-        {
-          topic: sanitizeFreeTextForPrompt(topic),
-          hskLevel,
-          educationLevel,
-          count: 1,
-          sections: [target.section as 'Mendengar' | 'Membaca' | 'Menulis'],
-          allowedKinds: [target.questionKind || 'multiple_choice'],
-          difficultyMix: { easy: 33, medium: 34, hard: 33 },
-          includePinyin,
-          includeExplanation,
-          existingStems: queue
-            .map((q) => q.sentenceChinese || q.stemHanzi || '')
-            .filter(Boolean),
-        },
-        { teacherId }
-      );
+      const singlePayload = {
+        topic: sanitizeFreeTextForPrompt(topic),
+        hskLevel,
+        educationLevel,
+        count: 1,
+        sections: [target.section as 'Mendengar' | 'Membaca' | 'Menulis'],
+        allowedKinds: [target.questionKind || 'multiple_choice'],
+        difficultyMix: { easy: 33, medium: 34, hard: 33 },
+        includePinyin,
+        includeExplanation,
+        existingStems: queue
+          .map((q) => q.sentenceChinese || q.stemHanzi || '')
+          .filter(Boolean),
+      };
+      const res =
+        source === 'simulation'
+          ? await runSimulatedQuestionsBatch(singlePayload, { teacherId })
+          : await aiGateway.generateQuestions(singlePayload, { teacherId });
       if (res.data.questions[0]) {
         const replacement = res.data.questions[0];
         setQueue((prev) => prev.map((q, i) => (i === idx ? replacement : q)));
@@ -391,41 +394,48 @@ export const QuestionGeneratorView: React.FC<QuestionGeneratorViewProps> = ({
               </div>
             </FormField>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <FormField label={`Mudah (${easyPct}%)`}>
-                <Input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={easyPct}
-                  onChange={(e) => setEasyPct(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
-                />
-              </FormField>
-              <FormField label={`Sedang (${mediumPct}%)`}>
-                <Input
-                  type="number"
-                  min={0}
-                  max={100 - easyPct}
-                  value={mediumPct}
-                  onChange={(e) => setMediumPct(Math.max(0, Math.min(100 - easyPct, Number(e.target.value) || 0)))}
-                />
-              </FormField>
-            </div>
-
             <div className="space-y-2 pt-1">
               <Switch checked={includePinyin} onChange={setIncludePinyin} label="Sertakan pinyin bernada" />
-              <Switch checked={includeExplanation} onChange={setIncludeExplanation} label="Sertakan pembahasan (<70 kata)" />
+              <Switch checked={includeExplanation} onChange={setIncludeExplanation} label="Sertakan pembahasan singkat" />
             </div>
 
-            <FormField label="Materi referensi (opsional)" hint={`${sourceText.length}/${MAX_FREE_TEXT_CHARS} karakter`}>
-              <Textarea
-                rows={3}
-                maxLength={MAX_FREE_TEXT_CHARS}
-                value={sourceText}
-                onChange={(e) => setSourceText(e.target.value)}
-                placeholder="Tempel kosakata atau kalimat contoh dari modul..."
-              />
-            </FormField>
+            <details className="rounded-xl border border-line bg-canvas px-3 py-2 text-xs">
+              <summary className="cursor-pointer font-medium text-ink select-none">
+                Pengaturan lanjutan & materi referensi
+              </summary>
+              <div className="space-y-3 pt-3">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <FormField label={`Mudah (${easyPct}%)`}>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={easyPct}
+                      onChange={(e) => setEasyPct(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                    />
+                  </FormField>
+                  <FormField label={`Sedang (${mediumPct}%)`}>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={100 - easyPct}
+                      value={mediumPct}
+                      onChange={(e) => setMediumPct(Math.max(0, Math.min(100 - easyPct, Number(e.target.value) || 0)))}
+                    />
+                  </FormField>
+                </div>
+
+                <FormField label="Materi referensi (opsional)" hint={`${sourceText.length}/${MAX_FREE_TEXT_CHARS} karakter`}>
+                  <Textarea
+                    rows={3}
+                    maxLength={MAX_FREE_TEXT_CHARS}
+                    value={sourceText}
+                    onChange={(e) => setSourceText(e.target.value)}
+                    placeholder="Tempel kosakata atau kalimat contoh dari modul..."
+                  />
+                </FormField>
+              </div>
+            </details>
 
             {errorInfo && (
               <div className="p-3 rounded-xl bg-danger-soft border border-danger-border text-danger text-xs space-y-2">
@@ -444,9 +454,18 @@ export const QuestionGeneratorView: React.FC<QuestionGeneratorViewProps> = ({
                   Batalkan Pembuatan Soal
                 </Button>
               ) : (
-                <Button icon="auto_awesome" onClick={handleGenerate}>
-                  Buat Draf {count} Soal AI
-                </Button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
+                  <Button
+                    variant="secondary"
+                    icon="science"
+                    onClick={() => void handleGenerate('simulation')}
+                  >
+                    Simulasi ({count} Soal)
+                  </Button>
+                  <Button icon="auto_awesome" onClick={() => void handleGenerate('gemini')}>
+                    Gemini AI ({count} Soal)
+                  </Button>
+                </div>
               )}
             </div>
           </Card>
@@ -495,7 +514,7 @@ export const QuestionGeneratorView: React.FC<QuestionGeneratorViewProps> = ({
                     onUpdate={(patch) => handleUpdateQueueItem(idx, patch)}
                     onApprove={() => handleApproveItem(idx)}
                     onReject={() => handleRejectItem(idx)}
-                    onRegenerateOne={() => handleRegenerateSingle(idx)}
+                    onRegenerateOne={(src) => void handleRegenerateSingle(idx, src)}
                     onReport={() =>
                       onOpenTransparency({
                         targetType: 'question',

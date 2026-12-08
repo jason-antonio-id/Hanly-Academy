@@ -9,7 +9,7 @@ import {
   getQuizUnapprovedAiQuestions,
 } from '../store/db';
 import { QuestionKind, QuizAudioAttachment, QuizQuestion } from '../types';
-import { TargetPicker } from '../components/TargetPicker';
+import { TargetPicker, loadLastTargetSpec, saveLastTargetSpec } from '../components/TargetPicker';
 import { QuizQuestionEditorCard } from '../components/exam/QuizQuestionEditorCard';
 import { showToast } from '../utils/toast';
 import { MAX_FILE_SIZE_BYTES } from '../utils/idb';
@@ -45,10 +45,14 @@ export const GuruFormQuizScreen: React.FC = () => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [hskLevel, setHskLevel] = useState('HSK 4');
-  const [target, setTarget] = useState<TargetSpec>({
-    mode: 'classes',
-    classIds: db.classes.length > 0 ? [db.classes[0].id] : [],
-    studentIds: [],
+  const [target, setTarget] = useState<TargetSpec>(() => {
+    const remembered = loadLastTargetSpec(db.classes.map((c) => c.id));
+    if (remembered) return remembered;
+    return {
+      mode: 'classes',
+      classIds: db.classes.length > 0 ? [db.classes[0].id] : [],
+      studentIds: [],
+    };
   });
   const [timeLimitMinutes, setTimeLimitMinutes] = useState(20);
   const [isUnlimitedTime, setIsUnlimitedTime] = useState(false);
@@ -297,8 +301,13 @@ export const GuruFormQuizScreen: React.FC = () => {
     loadQuestionToForm(nextList[nextIdx]);
   };
 
-  const persistQuizWithStatus = (targetStatus: 'draft' | 'published', customQuestions = questions) => {
-    const norm = normalizeTargetSpec(target);
+  const persistQuizWithStatus = (
+    targetStatus: 'draft' | 'published',
+    customQuestions = questions,
+    overrideTarget?: TargetSpec
+  ) => {
+    const norm = normalizeTargetSpec(overrideTarget || target);
+    saveLastTargetSpec(norm);
     dbActions.saveQuiz({
       id: existingQuiz?.id,
       title,
@@ -322,7 +331,11 @@ export const GuruFormQuizScreen: React.FC = () => {
       questions: customQuestions,
     });
 
-    showToast(`Paket kuis "${title}" berhasil disimpan.`);
+    showToast(
+      overrideTarget
+        ? `Paket kuis "${title}" disimpan & dikirim ke kelas.`
+        : `Paket kuis "${title}" berhasil disimpan.`
+    );
     navigate('/guru/latihan');
   };
 
@@ -357,6 +370,15 @@ export const GuruFormQuizScreen: React.FC = () => {
 
   const totalPoints = questions.reduce((acc, q) => acc + (q.points || 10), 0);
 
+  const quickLastTarget = loadLastTargetSpec(db.classes.map((c) => c.id));
+  const quickLastLabel = quickLastTarget?.classIds?.length
+    ? quickLastTarget.classIds
+        .map((cid) => db.classes.find((c) => c.id === cid)?.code || db.classes.find((c) => c.id === cid)?.name)
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(', ')
+    : '';
+
   return (
     <div className="space-y-5 sm:space-y-6 max-w-5xl pb-24 lg:pb-10">
       <PageHeader
@@ -367,6 +389,30 @@ export const GuruFormQuizScreen: React.FC = () => {
             <Button variant="secondary" onClick={() => navigate('/guru/latihan')}>
               Batal
             </Button>
+            {quickLastTarget && quickLastTarget.classIds.length > 0 && (
+              <Button
+                variant="soft"
+                icon="send"
+                onClick={() => {
+                  if (!title.trim()) {
+                    showToast('Harap isi judul kuis.');
+                    return;
+                  }
+                  if (questions.length === 0) {
+                    showToast('Harap tambahkan minimal 1 butir soal.');
+                    return;
+                  }
+                  const unapproved = getQuizUnapprovedAiQuestions(questions);
+                  if (unapproved.length > 0) {
+                    setShowPublishGateModal(true);
+                    return;
+                  }
+                  persistQuizWithStatus('published', questions, quickLastTarget);
+                }}
+              >
+                Kirim ke kelas{quickLastLabel ? ` (${quickLastLabel})` : ''}
+              </Button>
+            )}
             <Button onClick={handleSaveQuiz}>Simpan &amp; Terbitkan</Button>
           </div>
         }
@@ -451,14 +497,23 @@ export const GuruFormQuizScreen: React.FC = () => {
             />
           </FormField>
 
-          <FormField label="Rilis Pembahasan">
+          <FormField
+            label="Rilis Nilai & Pembahasan"
+            hint={
+              showAnswersAfter === 'immediately'
+                ? 'Siswa langsung melihat skor, jawaban benar, dan pembahasan setelah mengumpulkan.'
+                : showAnswersAfter === 'after-grading'
+                ? 'Skor dan pembahasan ditahan sebagai Menunggu penilaian guru sampai Anda klik Rilis ke Siswa.'
+                : 'Skor tetap terlihat setelah dikirim, tetapi kunci jawaban dan pembahasan disembunyikan selamanya.'
+            }
+          >
             <Select
               value={showAnswersAfter}
               onChange={(e) => setShowAnswersAfter(e.target.value as 'immediately' | 'after-grading' | 'never')}
             >
               <option value="immediately">Langsung Selesai</option>
               <option value="after-grading">Setelah Dinilai Guru</option>
-              <option value="never">Jangan Tampilkan</option>
+              <option value="never">Jangan Tampilkan Pembahasan</option>
             </Select>
           </FormField>
         </div>

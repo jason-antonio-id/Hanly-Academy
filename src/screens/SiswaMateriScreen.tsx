@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   useDb,
   FileAttachment,
@@ -8,8 +9,20 @@ import {
 } from '../store/db';
 import { useAuth } from '../context/AuthContext';
 import { FilePreviewModal } from '../components/FilePreviewModal';
+import { RichText } from '../components/RichText';
 import { formatPostedAt } from '../lib/date';
-import { Badge, Button, Card, EmptyState, Input, PageHeader, Select, Toolbar } from '../components/ui';
+import { downloadPrivateFileBlob } from '../lib/supabase/repos/storageRepo';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  PageHeader,
+  Select,
+  Sheet,
+  Toolbar,
+} from '../components/ui';
 import { AiBadge, AiTransparencySheet } from '../components/ai/AiTransparencySheet';
 import { XiaoBaoFab } from '../components/ai/XiaoBaoFab';
 import { SaveFlashcardModal } from '../components/quiz/SaveFlashcardModal';
@@ -37,21 +50,32 @@ interface UnifiedMaterialCard {
   aiRunId?: string;
 }
 
+function stripHtmlPreview(raw: string): string {
+  return (raw || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export const SiswaMateriScreen: React.FC = () => {
   const { user } = useAuth();
   const db = useDb((state) => state);
   const { materials, agendas, classes, students, teacherProfile } = db;
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [selectedLevel, setSelectedLevel] = useState('ALL');
+  const [detailMatId, setDetailMatId] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<FileAttachment | null>(null);
   const [showTransparency, setShowTransparency] = useState(false);
   const [flashcardMat, setFlashcardMat] = useState<UnifiedMaterialCard | null>(null);
   const [offlineIds, setOfflineIds] = useState<Set<string>>(new Set());
   const connectivity = useConnectivity();
+  const handledBukaRef = useRef<string | null>(null);
 
-  React.useEffect(() => {
+  useEffect(() => {
     void listOfflineMaterials().then((list) => {
       setOfflineIds(new Set(list.map((item) => item.id)));
     });
@@ -83,10 +107,29 @@ export const SiswaMateriScreen: React.FC = () => {
     }
   };
 
+  const handleDownloadAttachment = async (file: FileAttachment) => {
+    const blob = await downloadPrivateFileBlob(file.blobKey, file.name, 'materials');
+    if (!blob) {
+      showToast('Berkas belum tersedia untuk diunduh.');
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(`Mengunduh ${file.name}`);
+  };
+
   const studentEmail = user?.email || '';
   const currentStudent = students.find(
     (s) => (user?.studentId && s.id === user.studentId) || s.email.toLowerCase() === studentEmail.toLowerCase()
   );
+  const visibilityStudent =
+    currentStudent || (user?.id ? { id: user.studentId || user.id } : null);
   const defaultTeacherName = teacherProfile?.name || 'Pengajar';
 
   const unifiedMaterials = useMemo<UnifiedMaterialCard[]>(() => {
@@ -94,7 +137,7 @@ export const SiswaMateriScreen: React.FC = () => {
       .filter((m) => {
         if (m.status !== 'published') return false;
         const target = m.target || normalizeTargetSpec(undefined, m.classIds, m.studentIds);
-        return isVisibleTo(target, currentStudent, db);
+        return isVisibleTo(target, visibilityStudent, db);
       })
       .map((m) => ({
         id: m.id,
@@ -115,7 +158,7 @@ export const SiswaMateriScreen: React.FC = () => {
       .filter((ag) => {
         if (ag.cancelled) return false;
         if (!ag.attachments || ag.attachments.length === 0) return false;
-        return isAgendaVisibleToStudent(ag, currentStudent, db);
+        return isAgendaVisibleToStudent(ag, visibilityStudent, db);
       })
       .map((ag) => {
         const linkedClasses = classes.filter((c) => ag.classIds.includes(c.id));
@@ -139,14 +182,39 @@ export const SiswaMateriScreen: React.FC = () => {
       });
 
     return [...moduleItems, ...calendarItems];
-  }, [materials, agendas, classes, currentStudent, db, defaultTeacherName]);
+  }, [materials, agendas, classes, visibilityStudent, db, defaultTeacherName]);
+
+  const bukaId = searchParams.get('buka');
+  useEffect(() => {
+    if (!bukaId || handledBukaRef.current === bukaId) return;
+    const match = unifiedMaterials.find((m) => m.id === bukaId || m.id === `cal-${bukaId}`);
+    if (match) {
+      handledBukaRef.current = bukaId;
+      setDetailMatId(match.id);
+    }
+  }, [bukaId, unifiedMaterials]);
+
+  const closeDetailSheet = () => {
+    setDetailMatId(null);
+    handledBukaRef.current = null;
+    if (searchParams.has('buka')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('buka');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  const detailMat = useMemo(
+    () => (detailMatId ? unifiedMaterials.find((m) => m.id === detailMatId) || null : null),
+    [detailMatId, unifiedMaterials]
+  );
 
   const filteredMaterials = unifiedMaterials.filter((m) => {
     const q = search.toLowerCase();
     const matchSearch =
       !q ||
       m.title.toLowerCase().includes(q) ||
-      m.description.toLowerCase().includes(q) ||
+      stripHtmlPreview(m.description).toLowerCase().includes(q) ||
       m.hanzi.toLowerCase().includes(q) ||
       m.authorName.toLowerCase().includes(q) ||
       m.attachments.some((a) => a.name.toLowerCase().includes(q));
@@ -217,87 +285,174 @@ export const SiswaMateriScreen: React.FC = () => {
             />
           </div>
         ) : (
-          filteredMaterials.map((mat) => (
-            <Card key={mat.id} padding="md" className="flex flex-col justify-between space-y-3">
-              <div className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge tone="primary">
-                        {mat.level} · {mat.category}
-                      </Badge>
-                      {mat.source === 'kalender' && (
-                        <Badge tone="neutral" dot>
-                          Kalender
+          filteredMaterials.map((mat) => {
+            const snippet = stripHtmlPreview(mat.description);
+            const attachmentCount = mat.attachments?.length || 0;
+            return (
+              <Card key={mat.id} padding="md" className="flex flex-col justify-between space-y-3">
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone="primary">
+                          {mat.level} · {mat.category}
                         </Badge>
-                      )}
-                      {mat.aiAssisted && (
-                        <AiBadge
-                          label="Dibantu AI, dicek guru"
-                          variant="subtle"
-                          onClick={() => setShowTransparency(true)}
-                        />
-                      )}
+                        {mat.source === 'kalender' && (
+                          <Badge tone="neutral" dot>
+                            Kalender
+                          </Badge>
+                        )}
+                        {offlineIds.has(mat.id) && (
+                          <Badge tone="success">Offline</Badge>
+                        )}
+                        {mat.aiAssisted && (
+                          <AiBadge
+                            label="Dibantu AI, dicek guru"
+                            variant="subtle"
+                            onClick={() => setShowTransparency(true)}
+                          />
+                        )}
+                      </div>
+                      <h3 className="text-base font-semibold text-ink pt-0.5 line-clamp-2">
+                        {mat.title}
+                      </h3>
+                      {mat.hanzi && <p className="font-chinese text-sm text-primary">{mat.hanzi}</p>}
                     </div>
-                    <h3 className="text-base font-semibold text-ink pt-0.5">{mat.title}</h3>
-                    {mat.hanzi && <p className="font-chinese text-sm text-primary">{mat.hanzi}</p>}
+                    <span className="text-xs text-ink-subtle shrink-0">
+                      {formatPostedAt(mat.createdAt)}
+                    </span>
                   </div>
-                  <span className="text-xs text-ink-subtle shrink-0">
-                    {formatPostedAt(mat.createdAt)}
-                  </span>
+
+                  {snippet && (
+                    <p className="text-xs text-ink-muted leading-relaxed line-clamp-2">{snippet}</p>
+                  )}
                 </div>
 
-                <p className="text-xs text-ink-muted leading-relaxed line-clamp-3">{mat.description}</p>
-              </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-line text-xs text-ink-muted">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="truncate">{mat.scheduleBadge || `Oleh: ${mat.authorName}`}</span>
+                    {attachmentCount > 0 && (
+                      <span className="inline-flex items-center gap-1 text-primary font-medium shrink-0">
+                        <span className="material-symbols-outlined text-[15px]">attach_file</span>
+                        <span>{attachmentCount} berkas</span>
+                      </span>
+                    )}
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="visibility"
+                    onClick={() => setDetailMatId(mat.id)}
+                  >
+                    Lihat Detail
+                  </Button>
+                </div>
+              </Card>
+            );
+          })
+        )}
+      </div>
 
-              <div className="space-y-2.5 pt-3 border-t border-line">
-                {mat.attachments && mat.attachments.length > 0 && (
-                  <div className="space-y-2">
-                    {mat.attachments.map((file) => (
-                      <div
-                        key={file.id}
-                        className="px-3 py-2 rounded-lg bg-canvas border border-line flex items-center justify-between gap-2"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="material-symbols-outlined text-[18px] text-primary shrink-0">
-                            {file.name.toLowerCase().endsWith('.pdf') ? 'picture_as_pdf' : 'description'}
-                          </span>
-                          <span className="text-xs font-medium text-ink truncate">{file.name}</span>
-                        </div>
+      <Sheet
+        isOpen={Boolean(detailMat)}
+        onClose={closeDetailSheet}
+        title={detailMat?.title || 'Detail Materi'}
+        subtitle={detailMat ? `${detailMat.level} · ${detailMat.category}` : undefined}
+        maxWidth="max-w-2xl"
+        footer={
+          detailMat ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant={offlineIds.has(detailMat.id) ? 'soft' : 'secondary'}
+                  icon={offlineIds.has(detailMat.id) ? 'offline_pin' : 'download_for_offline'}
+                  onClick={() => void toggleOfflineMaterial(detailMat)}
+                >
+                  {offlineIds.has(detailMat.id) ? 'Tersimpan offline' : 'Simpan offline'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon="bookmark_add"
+                  onClick={() => setFlashcardMat(detailMat)}
+                >
+                  Simpan ke Flashcard
+                </Button>
+              </div>
+              <Button size="sm" variant="ghost" onClick={closeDetailSheet}>
+                Tutup
+              </Button>
+            </div>
+          ) : undefined
+        }
+      >
+        {detailMat && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Badge tone="primary">
+                {detailMat.level} · {detailMat.category}
+              </Badge>
+              {detailMat.source === 'kalender' && <Badge tone="neutral">Kalender</Badge>}
+              {detailMat.aiAssisted && (
+                <AiBadge
+                  label="Dibantu AI, dicek guru"
+                  variant="subtle"
+                  onClick={() => setShowTransparency(true)}
+                />
+              )}
+              <span className="text-ink-muted ml-auto">
+                {detailMat.scheduleBadge || `Oleh ${detailMat.authorName}`} ·{' '}
+                {formatPostedAt(detailMat.createdAt)}
+              </span>
+            </div>
+
+            {detailMat.hanzi && (
+              <p className="font-chinese text-lg font-medium text-primary">{detailMat.hanzi}</p>
+            )}
+
+            <div className="p-4 rounded-xl bg-canvas border border-line text-sm text-ink leading-relaxed">
+              <RichText html={detailMat.description} />
+            </div>
+
+            {detailMat.attachments && detailMat.attachments.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-ink-muted">
+                  Lampiran Berkas ({detailMat.attachments.length})
+                </p>
+                <div className="space-y-2">
+                  {detailMat.attachments.map((file) => (
+                    <div
+                      key={file.id}
+                      className="px-3 py-2.5 rounded-xl bg-canvas border border-line flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <span className="material-symbols-outlined text-[18px] text-primary shrink-0">
+                          {file.name.toLowerCase().endsWith('.pdf') ? 'picture_as_pdf' : 'description'}
+                        </span>
+                        <span className="text-xs font-medium text-ink truncate">{file.name}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <Button size="sm" variant="secondary" onClick={() => setPreviewFile(file)}>
                           Pratinjau
                         </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon="download"
+                          onClick={() => void handleDownloadAttachment(file)}
+                        >
+                          Unduh
+                        </Button>
                       </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-                  <span>{mat.scheduleBadge || `Oleh: ${mat.authorName}`}</span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      variant={offlineIds.has(mat.id) ? 'soft' : 'secondary'}
-                      icon={offlineIds.has(mat.id) ? 'offline_pin' : 'download_for_offline'}
-                      onClick={() => void toggleOfflineMaterial(mat)}
-                    >
-                      {offlineIds.has(mat.id) ? 'Tersimpan offline' : 'Simpan offline'}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon="bookmark_add"
-                      onClick={() => setFlashcardMat(mat)}
-                    >
-                      Simpan ke Flashcard
-                    </Button>
-                  </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-            </Card>
-          ))
+            )}
+          </div>
         )}
-      </div>
+      </Sheet>
 
       <FilePreviewModal
         isOpen={Boolean(previewFile)}
@@ -317,7 +472,7 @@ export const SiswaMateriScreen: React.FC = () => {
         initialType="kosakata"
         initialHanzi={flashcardMat?.hanzi || flashcardMat?.title || ''}
         initialMeaning={flashcardMat?.title || ''}
-        initialExample={flashcardMat?.description || ''}
+        initialExample={stripHtmlPreview(flashcardMat?.description || '')}
         initialSourceLabel={flashcardMat ? `Materi: ${flashcardMat.title}` : undefined}
         onClose={() => setFlashcardMat(null)}
       />

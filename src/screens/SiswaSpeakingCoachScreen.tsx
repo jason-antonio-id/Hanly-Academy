@@ -8,16 +8,18 @@ import { AiBadge } from '../components/ai/AiTransparencySheet';
 import { SpeakingResultCard } from '../components/speaking/SpeakingResultCard';
 import {
   blobToBase64,
+  buildSpeakingRecordPayload,
   SpeakingHistoryCard,
   SpeakingPermissionSheet,
   SpeakingTargetPickerFields,
 } from '../components/speaking/SpeakingCoachExtras';
-import { aiGateway, type AiSpeechOutput } from '../services/ai';
+import { aiGateway, runSimulatedSpeechAnalysis, type AiSpeechOutput } from '../services/ai';
 import { createUniqueId } from '../lib/id';
 import { useConnectivity } from '../lib/sync/connectivity';
 import { queueOfflineSpeaking, useOfflineAiQueue } from '../lib/sync/offlineAiQueue';
 import { dbActions, useDb } from '../store/db';
 import { useMedia } from '../store/live';
+import { pickSupportedRecorderMimeType, speakChineseText, stopChineseAudio } from '../utils/chineseAudio';
 import { showToast } from '../utils/toast';
 
 const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) => {
@@ -80,6 +82,7 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
 
   useEffect(() => {
     return () => {
+      stopChineseAudio();
       if (timerRef.current) window.clearInterval(timerRef.current);
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       if (audioCtxRef.current) audioCtxRef.current.close().catch(() => {});
@@ -93,13 +96,8 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
   );
 
   const speakModel = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(targetText);
-      u.lang = 'zh-CN';
-      u.rate = 0.85;
-      window.speechSynthesis.speak(u);
-    }
+    if (!targetText.trim()) return;
+    void speakChineseText(targetText, { rate: 0.85 });
   };
 
   const cleanupVisualizer = () => {
@@ -166,7 +164,10 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       setMicAllowed(true);
-      const recorder = new MediaRecorder(stream);
+      const supportedMime = pickSupportedRecorderMimeType();
+      const recorder = supportedMime
+        ? new MediaRecorder(stream, { mimeType: supportedMime })
+        : new MediaRecorder(stream);
       chunksRef.current = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
@@ -174,7 +175,9 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
         cleanupVisualizer();
-        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        const blob = new Blob(chunksRef.current, {
+          type: recorder.mimeType || supportedMime || 'audio/webm',
+        });
         setAudioBlob(blob);
         setAudioPreviewUrl(URL.createObjectURL(blob));
       };
@@ -260,25 +263,19 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
         });
       }
 
-      dbActions.saveSpeakingPracticeRecord({
-        studentId: ctx.studentId,
-        pseudonymId: ctx.pseudonymId,
-        classId: ctx.classId,
-        targetText,
-        targetPinyin,
-        transcript: res.data.transcriptHanzi || res.data.transcript,
-        transcriptPinyin: res.data.transcriptPinyin || res.data.pinyinGuess,
-        wordMatches: res.data.wordMatches,
-        rangeScore: res.data.estimatedScore || res.data.rangeScore,
-        confidence: res.data.overallConfidence ?? res.data.confidence,
-        toneFlags: res.data.toneFlags || res.data.toneNotes,
-        fluencyNote: res.data.fluencyNote,
-        tips: res.data.tips,
-        suggestion: res.data.suggestion,
-        audioMediaKey,
-        audioExpiresAtMs,
-        requestedTeacherReview: saveAudioForTeacher,
-      });
+      dbActions.saveSpeakingPracticeRecord(
+        buildSpeakingRecordPayload({
+          studentId: ctx.studentId,
+          pseudonymId: ctx.pseudonymId,
+          classId: ctx.classId,
+          targetText,
+          targetPinyin,
+          speech: res.data,
+          audioMediaKey,
+          audioExpiresAtMs,
+          requestedTeacherReview: saveAudioForTeacher,
+        })
+      );
 
       setResult(res.data);
       setMobileResultOpen(true);
@@ -287,6 +284,46 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menganalisis pelafalan.');
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const handleAnalyzeSimulation = async () => {
+    if (!targetText.trim()) {
+      setErrorMsg('Isi kalimat atau kata Mandarin terlebih dahulu.');
+      return;
+    }
+    setAnalyzing(true);
+    setErrorMsg(null);
+    setRequestedReview(false);
+    try {
+      const res = await runSimulatedSpeechAnalysis(
+        {
+          classId: ctx.classId,
+          pseudonymId: ctx.pseudonymId,
+          hskLevel: ctx.hskLevel,
+          targetText,
+          targetPinyin,
+          mimeType: 'audio/webm',
+          audioBase64: '',
+        },
+        { teacherId: ctx.studentId }
+      );
+      dbActions.saveSpeakingPracticeRecord(
+        buildSpeakingRecordPayload({
+          studentId: ctx.studentId,
+          pseudonymId: ctx.pseudonymId,
+          classId: ctx.classId,
+          targetText,
+          targetPinyin,
+          speech: res.data,
+          requestedTeacherReview: saveAudioForTeacher,
+        })
+      );
+      setResult(res.data);
+      setMobileResultOpen(true);
+      showToast('Hasil simulasi pelafalan siap dipresentasikan (tanpa kuota Gemini).');
     } finally {
       setAnalyzing(false);
     }
@@ -319,25 +356,19 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
     }
 
     if (result) {
-      dbActions.saveSpeakingPracticeRecord({
-        studentId: ctx.studentId,
-        pseudonymId: ctx.pseudonymId,
-        classId: ctx.classId,
-        targetText,
-        targetPinyin,
-        transcript: result.transcriptHanzi || result.transcript,
-        transcriptPinyin: result.transcriptPinyin || result.pinyinGuess,
-        wordMatches: result.wordMatches,
-        rangeScore: result.estimatedScore || result.rangeScore,
-        confidence: result.overallConfidence ?? result.confidence,
-        toneFlags: result.toneFlags || result.toneNotes,
-        fluencyNote: result.fluencyNote,
-        tips: result.tips,
-        suggestion: result.suggestion,
-        audioMediaKey,
-        audioExpiresAtMs,
-        requestedTeacherReview: true,
-      });
+      dbActions.saveSpeakingPracticeRecord(
+        buildSpeakingRecordPayload({
+          studentId: ctx.studentId,
+          pseudonymId: ctx.pseudonymId,
+          classId: ctx.classId,
+          targetText,
+          targetPinyin,
+          speech: result,
+          audioMediaKey,
+          audioExpiresAtMs,
+          requestedTeacherReview: true,
+        })
+      );
     }
 
     dbActions.sendChatMessage({
@@ -395,7 +426,7 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
-                icon="send"
+                icon="auto_awesome"
                 disabled={analyzing || !audioBlob}
                 onClick={() => audioBlob && void analyzeRecordedBlob(audioBlob)}
               >
@@ -403,7 +434,7 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
                   ? 'Menganalisis...'
                   : connectivity !== 'online'
                   ? 'Antrekan untuk dinilai saat online'
-                  : 'Kirim untuk dinilai'}
+                  : 'Kirim Gemini AI'}
               </Button>
               <Button size="sm" variant="secondary" icon="refresh" onClick={handleRecordTrigger}>
                 Rekam Ulang
@@ -429,18 +460,23 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
           </span>
         </label>
 
-        <div className="hidden lg:flex flex-wrap items-center gap-3 pt-1">
+        <div className="hidden lg:flex flex-wrap items-center gap-2.5 pt-1">
           {!recording ? (
             <Button icon="mic" disabled={analyzing || !targetText.trim()} onClick={handleRecordTrigger}>
-              {analyzing ? 'Menganalisis...' : 'Rekam Ucapan (Maks 20 dtk)'}
+              {analyzing ? 'Menganalisis...' : 'Rekam & Cek Gemini AI'}
             </Button>
           ) : (
             <Button variant="secondary" icon="stop" onClick={stopRecording}>
               Hentikan Rekaman ({secondsLeft} dtk)
             </Button>
           )}
-          <Button size="sm" variant="ghost" onClick={handleListenPractice}>
-            Dengar Contoh Pelafalan
+          <Button
+            variant="secondary"
+            icon="science"
+            disabled={analyzing || recording || !targetText.trim()}
+            onClick={() => void handleAnalyzeSimulation()}
+          >
+            Simulasi Analisis AI
           </Button>
         </div>
       </Card>
@@ -479,7 +515,7 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
 
       <SpeakingHistoryCard records={recentHistory} />
 
-      <StickyActionBar className="lg:hidden justify-between">
+      <StickyActionBar className="lg:hidden justify-between gap-2">
         {!recording ? (
           <Button
             className="flex-1"
@@ -487,7 +523,7 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
             disabled={analyzing || !targetText.trim()}
             onClick={handleRecordTrigger}
           >
-            {analyzing ? 'Menganalisis...' : audioBlob ? 'Rekam Ulang' : 'Rekam (20 dtk)'}
+            {analyzing ? 'Proses...' : audioBlob ? 'Rekam Ulang' : 'Rekam Gemini'}
           </Button>
         ) : (
           <Button className="flex-1" variant="secondary" icon="stop" onClick={stopRecording}>
@@ -496,15 +532,21 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
         )}
         {audioBlob && !recording ? (
           <Button
-            icon="send"
+            icon="auto_awesome"
             disabled={analyzing}
             onClick={() => void analyzeRecordedBlob(audioBlob)}
           >
-            Kirim
+            Gemini AI
           </Button>
         ) : (
-          <Button size="sm" variant="ghost" onClick={handleListenPractice}>
-            Contoh
+          <Button
+            size="sm"
+            variant="secondary"
+            icon="science"
+            disabled={analyzing || recording || !targetText.trim()}
+            onClick={() => void handleAnalyzeSimulation()}
+          >
+            Simulasi
           </Button>
         )}
       </StickyActionBar>
@@ -522,33 +564,23 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
         }}
       />
 
-      <BottomSheet
-        isOpen={mobileResultOpen && Boolean(result)}
-        onClose={() => setMobileResultOpen(false)}
-        title="Hasil Analisis Pelafalan"
-      >
+      <BottomSheet isOpen={mobileResultOpen && Boolean(result)} onClose={() => setMobileResultOpen(false)} title="Hasil Analisis Pelafalan">
         {result && (
-          <SpeakingResultCard
-            result={result}
-            requestedReview={requestedReview}
-            onRequestTeacherReview={() => void handleRequestTeacherListen()}
-          />
+          <SpeakingResultCard result={result} requestedReview={requestedReview} onRequestTeacherReview={() => void handleRequestTeacherListen()} />
         )}
       </BottomSheet>
     </div>
   );
 };
 
-export const SiswaSpeakingCoachScreen: React.FC = () => {
-  return (
-    <div className="max-w-2xl mx-auto space-y-4 pb-10">
-      <PageHeader
-        title="AI Speaking Coach"
-        subtitle="Latih nada dan pelafalan bahasa Mandarin secara mandiri dengan umpan balik perkiraan."
-      />
-      <StudentAiGate feature="speakingCoach" featureTitle="AI Speaking Coach">
-        {(ctx) => <SpeakingCoachInner ctx={ctx} />}
-      </StudentAiGate>
-    </div>
-  );
-};
+export const SiswaSpeakingCoachScreen: React.FC = () => (
+  <div className="max-w-2xl mx-auto space-y-4 pb-10">
+    <PageHeader
+      title="AI Speaking Coach"
+      subtitle="Latih nada dan pelafalan bahasa Mandarin secara mandiri dengan umpan balik perkiraan."
+    />
+    <StudentAiGate feature="speakingCoach" featureTitle="AI Speaking Coach">
+      {(ctx) => <SpeakingCoachInner ctx={ctx} />}
+    </StudentAiGate>
+  </div>
+);

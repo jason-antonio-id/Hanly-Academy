@@ -9,7 +9,7 @@ interface QuestionReviewCardProps {
   onUpdate: (patch: Partial<QuizQuestion>) => void;
   onApprove: () => void;
   onReject: () => void;
-  onRegenerateOne?: () => void;
+  onRegenerateOne?: (source: 'gemini' | 'simulation') => void;
   onReport?: () => void;
 }
 
@@ -42,22 +42,17 @@ export const QuestionReviewCard: React.FC<QuestionReviewCardProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold text-ink-subtle tabular-nums">Soal #{index + 1}</span>
           <Badge tone={statusBadge.tone}>{statusBadge.label}</Badge>
-          <Badge tone="neutral">{question.section}</Badge>
-          <Badge tone="neutral">{question.type}</Badge>
-          {hasIssues ? (
-            <Badge tone="warning">Perlu Tinjauan ({question.aiIssues?.length})</Badge>
-          ) : (
-            <Badge tone="success">Lolos Cek AI</Badge>
-          )}
-          {confidencePct !== null && (
-            <span className="text-xs text-ink-subtle tabular-nums">Keyakinan {confidencePct}%</span>
-          )}
-          {question.editedFromAi && <Badge tone="neutral">Disunting Guru</Badge>}
+          <span className="text-xs text-ink-muted">
+            {question.section} · {question.type}
+            {hasIssues ? ` · ${question.aiIssues?.length} catatan cek` : ''}
+            {confidencePct !== null ? ` · ${confidencePct}%` : ''}
+            {question.editedFromAi ? ' · Disunting' : ''}
+          </span>
         </div>
 
         <div className="flex items-center gap-1.5">
           <Button size="sm" variant="ghost" icon={editing ? 'check' : 'edit'} onClick={() => setEditing(!editing)}>
-            {editing ? 'Selesai Edit' : 'Sunting'}
+            {editing ? 'Selesai' : 'Sunting'}
           </Button>
           {onReport && (
             <Button size="sm" variant="ghost" icon="flag" onClick={onReport} aria-label="Laporkan soal ini" />
@@ -222,15 +217,26 @@ export const QuestionReviewCard: React.FC<QuestionReviewCardProps> = ({
         </div>
 
         {onRegenerateOne && (
-          <Button
-            size="sm"
-            variant="ghost"
-            icon="refresh"
-            loading={isRegenerating}
-            onClick={onRegenerateOne}
-          >
-            Buat ulang 1 soal
-          </Button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="science"
+              loading={isRegenerating}
+              onClick={() => onRegenerateOne('simulation')}
+            >
+              Ulang Simulasi
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="refresh"
+              loading={isRegenerating}
+              onClick={() => onRegenerateOne('gemini')}
+            >
+              Ulang Gemini
+            </Button>
+          </div>
         )}
       </div>
     </Card>

@@ -8,6 +8,8 @@ import {
   StudentEntity,
 } from './types';
 import { isPinyinMatch } from './pinyin';
+import { getGradableQuestions } from './aiStore';
+import { getAttemptVisibility } from './selectors';
 
 export function getQuestionKind(q: QuizQuestion): NonNullable<QuizQuestion['questionKind']> {
   return q.questionKind || 'multiple_choice';
@@ -118,12 +120,17 @@ export function getStudentProgressStats(
   studentId: string,
   db: Pick<HanlyDatabase, 'attempts' | 'quizzes' | 'attendance' | 'classes' | 'certificates' | 'settings'>
 ): StudentProgressStats {
+  const quizMap = new Map<string, QuizEntity>(db.quizzes.map((q) => [q.id, q]));
+
   const completedAttempts = (db.attempts || [])
-    .filter((a) => a.studentId === studentId && a.status !== 'berjalan')
+    .filter((a) => {
+      if (a.status === 'berjalan') return false;
+      const q = quizMap.get(a.quizId);
+      return getAttemptVisibility(a, q).canSeeScore;
+    })
     .sort((a, b) => (a.submittedAt || a.startedAt).localeCompare(b.submittedAt || b.startedAt));
 
   const lastEight = completedAttempts.slice(-8);
-  const quizMap = new Map<string, QuizEntity>(db.quizzes.map((q) => [q.id, q]));
 
   const recentAttempts = lastEight.map((att) => {
     const q = quizMap.get(att.quizId);
@@ -149,7 +156,8 @@ export function getStudentProgressStats(
 
   completedAttempts.forEach((att) => {
     const qz = quizMap.get(att.quizId);
-    if (att.sectionStats) {
+    const visibility = getAttemptVisibility(att, qz);
+    if (att.sectionStats && visibility.canSeeReview) {
       (['mendengar', 'membaca', 'menulis'] as const).forEach((sec) => {
         const s = att.sectionStats?.[sec];
         if (s) {
@@ -158,8 +166,8 @@ export function getStudentProgressStats(
         }
       });
     }
-    if (!qz) return;
-    qz.questions.forEach((q, idx) => {
+    if (!qz || !visibility.canSeeReview) return;
+    getGradableQuestions(qz).forEach((q, idx) => {
       const userAns = att.answers?.[idx];
       const override = att.questionOverrides?.[idx];
       const isCorrect = override ? override.isCorrect : isQuestionAnswerCorrect(q, userAns);
@@ -347,7 +355,7 @@ export function getClassAnalytics(
     const qAtts = relevantAttempts.filter((a) => a.quizId === qz.id);
     if (qAtts.length === 0) return;
 
-    qz.questions.forEach((q, qIdx) => {
+    getGradableQuestions(qz).forEach((q, qIdx) => {
       let correctCount = 0;
       const wrongCounts = new Map<string, number>();
 

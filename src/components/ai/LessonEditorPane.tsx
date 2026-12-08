@@ -12,7 +12,13 @@ import {
   LessonPlanSnapshot,
   LessonVocabItem,
 } from '../../store/types';
-import { aiGateway, AiLessonSectionKey, AiSectionRefineAction, checkLessonDurationSum } from '../../services/ai';
+import {
+  aiGateway,
+  AiLessonSectionKey,
+  AiSectionRefineAction,
+  checkLessonDurationSum,
+  runSimulatedLessonRefinement,
+} from '../../services/ai';
 import { createUniqueId } from '../../lib/id';
 import { plainText } from '../../lib/sanitize';
 import { AiBadge } from './AiTransparencySheet';
@@ -58,6 +64,7 @@ export const LessonEditorPane: React.FC<LessonEditorPaneProps> = ({
   const [showApproveModal, setShowApproveModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [isExportingAgenda, setIsExportingAgenda] = useState(false);
+  const [refineSource, setRefineSource] = useState<'gemini' | 'simulation'>('gemini');
 
   const [checkObjectives, setCheckObjectives] = useState(
     lesson.approvedChecklist?.objectivesChecked ?? false
@@ -108,24 +115,31 @@ export const LessonEditorPane: React.FC<LessonEditorPaneProps> = ({
     const busyKey = `${section}:${phaseId || 'all'}:${action}`;
     setRefiningKey(busyKey);
     try {
-      const res = await aiGateway.refineLessonSection(
-        {
-          snapshot: draft,
-          section,
-          phaseId,
-          action,
-        },
-        { teacherId }
-      );
+      const payload = {
+        snapshot: draft,
+        section,
+        phaseId,
+        action,
+      };
+      const res =
+        refineSource === 'simulation'
+          ? await runSimulatedLessonRefinement(payload, { teacherId })
+          : await aiGateway.refineLessonSection(payload, { teacherId });
       const nextDraft: LessonPlanEntity = {
         ...draft,
         ...res.data,
       };
       setDraft(nextDraft);
-      const saved = onSave(nextDraft, { note: `Perbarui bagian (${action})` });
+      const saved = onSave(nextDraft, {
+        note: `Perbarui bagian (${action} · ${refineSource === 'simulation' ? 'Simulasi' : 'Gemini AI'})`,
+      });
       setDraft(saved);
       setDirty(false);
-      showNotice('Bagian berhasil diperbarui sesuai arahan guru.');
+      showNotice(
+        refineSource === 'simulation'
+          ? 'Bagian diperbarui dengan data simulasi (tanpa kuota API).'
+          : 'Bagian berhasil diperbarui melalui Gemini AI.'
+      );
     } catch (err) {
       showNotice(err instanceof Error ? err.message : 'Gagal memperbarui bagian dengan AI.');
     } finally {
@@ -284,7 +298,23 @@ export const LessonEditorPane: React.FC<LessonEditorPaneProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <Button
+              size="sm"
+              variant={refineSource === 'simulation' ? 'secondary' : 'ghost'}
+              icon="science"
+              onClick={() => setRefineSource('simulation')}
+            >
+              Simulasi
+            </Button>
+            <Button
+              size="sm"
+              variant={refineSource === 'gemini' ? 'primary' : 'ghost'}
+              icon="auto_awesome"
+              onClick={() => setRefineSource('gemini')}
+            >
+              Gemini AI
+            </Button>
             <Button size="sm" variant="ghost" icon="history" onClick={() => setShowHistoryModal(true)}>
               Riwayat ({draft.history?.length || 1})
             </Button>

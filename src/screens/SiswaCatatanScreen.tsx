@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
-import { useDb, dbActions, StudentNoteEntity } from '../store/db';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useDb, dbActions, StudentNoteEntity, TeacherNoteEntity } from '../store/db';
 import { useAuth } from '../context/AuthContext';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { SaveFlashcardModal } from '../components/quiz/SaveFlashcardModal';
+import { RichText } from '../components/RichText';
 import { showToast } from '../utils/toast';
 import {
   Badge,
@@ -20,11 +22,24 @@ import {
 } from '../components/ui';
 import { FAB, ScrollChips } from '../components/mobile/ActionBars';
 
+function stripHtmlPreview(raw: string): string {
+  return (raw || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+type NoteDetailSelection =
+  | { kind: 'student'; id: string }
+  | { kind: 'teacher'; id: string };
+
 export const SiswaCatatanScreen: React.FC = () => {
   const { user } = useAuth();
   const studentNotes = useDb((db) => db.studentNotes);
   const teacherNotes = useDb((db) => db.teacherNotes);
   const students = useDb((db) => db.students);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const studentEmail = user?.email || '';
   const currentStudent =
@@ -36,6 +51,8 @@ export const SiswaCatatanScreen: React.FC = () => {
   const [selectedTag, setSelectedTag] = useState('ALL');
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [detailSelection, setDetailSelection] = useState<NoteDetailSelection | null>(null);
+  const handledBukaRef = useRef<string | null>(null);
 
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
@@ -49,10 +66,53 @@ export const SiswaCatatanScreen: React.FC = () => {
   const [noteToDelete, setNoteToDelete] = useState<StudentNoteEntity | null>(null);
   const [flashcardDraftNote, setFlashcardDraftNote] = useState<StudentNoteEntity | null>(null);
 
-  const myNotes = studentNotes.filter((n) => currentStudent && n.studentId === currentStudent.id);
-  const myTeacherNotes = teacherNotes.filter(
-    (n) => currentStudent && n.studentId === currentStudent.id && n.visibleToStudent
+  const myNotes = useMemo(
+    () => studentNotes.filter((n) => currentStudent && n.studentId === currentStudent.id),
+    [studentNotes, currentStudent]
   );
+  const myTeacherNotes = useMemo(
+    () =>
+      teacherNotes.filter(
+        (n) => currentStudent && n.studentId === currentStudent.id && n.visibleToStudent
+      ),
+    [teacherNotes, currentStudent]
+  );
+
+  const bukaId = searchParams.get('buka');
+  useEffect(() => {
+    if (!bukaId || handledBukaRef.current === bukaId) return;
+    const sNote = myNotes.find((n) => n.id === bukaId);
+    if (sNote) {
+      handledBukaRef.current = bukaId;
+      setDetailSelection({ kind: 'student', id: sNote.id });
+      return;
+    }
+    const tNote = myTeacherNotes.find((n) => n.id === bukaId);
+    if (tNote) {
+      handledBukaRef.current = bukaId;
+      setDetailSelection({ kind: 'teacher', id: tNote.id });
+    }
+  }, [bukaId, myNotes, myTeacherNotes]);
+
+  const closeDetailSheet = () => {
+    setDetailSelection(null);
+    handledBukaRef.current = null;
+    if (searchParams.has('buka')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('buka');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  const detailStudentNote = useMemo<StudentNoteEntity | null>(() => {
+    if (detailSelection?.kind !== 'student') return null;
+    return myNotes.find((n) => n.id === detailSelection.id) || null;
+  }, [detailSelection, myNotes]);
+
+  const detailTeacherNote = useMemo<TeacherNoteEntity | null>(() => {
+    if (detailSelection?.kind !== 'teacher') return null;
+    return myTeacherNotes.find((n) => n.id === detailSelection.id) || null;
+  }, [detailSelection, myTeacherNotes]);
 
   const filteredNotes = myNotes.filter((n) => {
     const matchSearch =
@@ -117,6 +177,9 @@ export const SiswaCatatanScreen: React.FC = () => {
 
   const handleDeleteConfirm = () => {
     if (noteToDelete) {
+      if (detailSelection?.kind === 'student' && detailSelection.id === noteToDelete.id) {
+        closeDetailSheet();
+      }
       dbActions.deleteStudentNote(noteToDelete.id);
       showToast('Catatan dihapus.');
       setNoteToDelete(null);
@@ -163,12 +226,24 @@ export const SiswaCatatanScreen: React.FC = () => {
         <Section title="Catatan Evaluasi Pengajar">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {myTeacherNotes.map((n) => (
-              <Card key={n.id} tone="soft" padding="md" className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
+              <Card key={n.id} tone="soft" padding="md" className="space-y-2.5">
+                <div className="flex items-center justify-between text-xs gap-2">
                   <Badge tone="primary">{n.category}</Badge>
                   <span className="text-ink-muted">{n.createdAt}</span>
                 </div>
-                <p className="text-sm text-ink leading-relaxed">{n.body}</p>
+                <p className="text-sm text-ink leading-relaxed line-clamp-2">
+                  {stripHtmlPreview(n.body)}
+                </p>
+                <div className="flex justify-end pt-1">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="visibility"
+                    onClick={() => setDetailSelection({ kind: 'teacher', id: n.id })}
+                  >
+                    Lihat Detail
+                  </Button>
+                </div>
               </Card>
             ))}
           </div>
@@ -232,16 +307,16 @@ export const SiswaCatatanScreen: React.FC = () => {
                 >
                   {note.title}
                 </h3>
-                <p className="text-sm text-ink-muted leading-relaxed whitespace-pre-line bg-canvas p-3 rounded-lg border border-line">
+                <p className="text-xs text-ink-muted leading-relaxed line-clamp-2">
                   {note.body}
                 </p>
               </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-line text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line text-xs">
                 <button
                   type="button"
                   onClick={() => handleToggleDone(note)}
-                  className={`min-h-[44px] px-1 font-medium flex items-center gap-1.5 cursor-pointer ${
+                  className={`min-h-[40px] px-1 font-medium flex items-center gap-1.5 cursor-pointer ${
                     note.done ? 'text-success' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
@@ -254,11 +329,11 @@ export const SiswaCatatanScreen: React.FC = () => {
                 <div className="flex items-center gap-1">
                   <Button
                     size="sm"
-                    variant="ghost"
-                    icon="bookmark_add"
-                    onClick={() => setFlashcardDraftNote(note)}
+                    variant="secondary"
+                    icon="visibility"
+                    onClick={() => setDetailSelection({ kind: 'student', id: note.id })}
                   >
-                    Flashcard
+                    Lihat Detail
                   </Button>
                   {!note.readOnly && (
                     <Button size="sm" variant="ghost" onClick={() => openEditModal(note)}>
@@ -276,6 +351,102 @@ export const SiswaCatatanScreen: React.FC = () => {
       </div>
 
       <FAB icon="add" label="Catatan Baru" onClick={openCreateModal} className="lg:hidden" />
+
+      <Sheet
+        isOpen={Boolean(detailStudentNote || detailTeacherNote)}
+        onClose={closeDetailSheet}
+        title={
+          detailStudentNote
+            ? detailStudentNote.title
+            : detailTeacherNote
+            ? `Catatan Evaluasi · ${detailTeacherNote.category}`
+            : 'Detail Catatan'
+        }
+        subtitle={
+          detailStudentNote
+            ? `${detailStudentNote.level} · ${detailStudentNote.createdAt}`
+            : detailTeacherNote
+            ? `Dibuat: ${detailTeacherNote.createdAt}`
+            : undefined
+        }
+        maxWidth="max-w-lg"
+        footer={
+          detailStudentNote ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon="bookmark_add"
+                  onClick={() => setFlashcardDraftNote(detailStudentNote)}
+                >
+                  Flashcard
+                </Button>
+                {!detailStudentNote.readOnly && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="edit"
+                    onClick={() => {
+                      closeDetailSheet();
+                      openEditModal(detailStudentNote);
+                    }}
+                  >
+                    Edit
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon="delete"
+                  onClick={() => setNoteToDelete(detailStudentNote)}
+                >
+                  Hapus
+                </Button>
+              </div>
+              <Button size="sm" variant="ghost" onClick={closeDetailSheet}>
+                Tutup
+              </Button>
+            </div>
+          ) : (
+            <Button size="sm" variant="ghost" onClick={closeDetailSheet}>
+              Tutup
+            </Button>
+          )
+        }
+      >
+        {detailStudentNote && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge tone="neutral">{detailStudentNote.level}</Badge>
+              {detailStudentNote.readOnly && <Badge tone="neutral">Dari Chat</Badge>}
+              {detailStudentNote.tags.map((t, idx) => (
+                <Badge key={idx} tone="primary">
+                  {t}
+                </Badge>
+              ))}
+              {detailStudentNote.done && <Badge tone="success">Selesai</Badge>}
+            </div>
+
+            <div className="p-4 rounded-xl bg-canvas border border-line text-sm text-ink leading-relaxed whitespace-pre-line">
+              {detailStudentNote.body}
+            </div>
+          </div>
+        )}
+
+        {detailTeacherNote && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Badge tone="primary">{detailTeacherNote.category}</Badge>
+              <span className="text-ink-muted ml-auto">{detailTeacherNote.createdAt}</span>
+            </div>
+
+            <div className="p-4 rounded-xl bg-canvas border border-line text-sm text-ink leading-relaxed">
+              <RichText html={detailTeacherNote.body} />
+            </div>
+          </div>
+        )}
+      </Sheet>
 
       <Sheet
         isOpen={isFlashcardOpen && myNotes.length > 0}

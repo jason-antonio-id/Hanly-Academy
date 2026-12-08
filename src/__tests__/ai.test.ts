@@ -84,16 +84,16 @@ function makeEmptyDb(): HanlyDatabase {
 
 function makeValidLessonSnapshot(durationMinutes = 60): LessonPlanSnapshot {
   return {
-    title: 'Belanja di Pasar',
-    topic: 'Berbelanja di Pasar',
+    title: 'Komunikasi Rapat Tim',
+    topic: 'Komunikasi Rapat Kantor',
     hskLevel: 'HSK 3',
     educationLevel: 'sma',
     durationMinutes,
     teachingStyle: 'Komunikatif',
     focusSkills: ['Menyimak', 'Berbicara'],
-    objectives: ['Memahami kosakata pasar'],
+    objectives: ['Memahami kosakata rapat kantor'],
     vocabulary: [
-      { hanzi: '市场', pinyin: 'shìchǎng', meaning: 'Pasar' },
+      { hanzi: '会议', pinyin: 'huìyì', meaning: 'Rapat' },
     ],
     grammarFocus: 'Pola 把字句',
     phases: [
@@ -113,7 +113,7 @@ function makeValidLessonSnapshot(durationMinutes = 60): LessonPlanSnapshot {
         role: 'I',
         teacherSteps: 'Pantau dialog',
         studentActivity: 'Bermain peran',
-        targetMandarin: '请问多少钱？',
+        targetMandarin: '今天的会议几点开始？',
       },
     ],
     closingReflection: 'Tanya kesulitan nada',
@@ -124,7 +124,7 @@ function makeValidLessonSnapshot(durationMinutes = 60): LessonPlanSnapshot {
 describe('1. AI Schema Validation', () => {
   it('validates valid lesson plans, question batches, and review outputs, and rejects malformed JSON', () => {
     const validLesson = parseAndValidateLessonPlan(makeValidLessonSnapshot(60));
-    expect(validLesson.title).toBe('Belanja di Pasar');
+    expect(validLesson.title).toBe('Komunikasi Rapat Tim');
     expect(validLesson.phases).toHaveLength(2);
 
     expect(() => parseAndValidateLessonPlan({ title: 'Tanpa topik' })).toThrow();
@@ -208,18 +208,18 @@ describe('2. Question Quality Gates & Pinyin Tone Validation', () => {
       section: 'Membaca',
       type: 'Kosakata',
       questionKind: 'multiple_choice',
-      sentenceChinese: '我去 ____ 买苹果。',
-      sentencePinyin: 'Wǒ qù ____ mǎi píngguǒ.',
-      translation: 'Saya ke pasar membeli apel.',
+      sentenceChinese: '同事们早上在 ____ 开会。',
+      sentencePinyin: 'Tóngshìmen zǎoshang zài ____ kāihuì.',
+      translation: 'Rekan kerja pagi hari rapat di kantor.',
       options: [
-        { text: '市场', pinyin: 'shìchǎng' },
+        { text: '办公室', pinyin: 'bàngōngshì' },
         { text: '学校', pinyin: 'xuéxiào' },
-        { text: '公司', pinyin: 'gōngsī' },
+        { text: '宿舍', pinyin: 'sùshè' },
         { text: '医院', pinyin: 'yīyuàn' },
       ],
       correctIndex: 0,
       points: 10,
-      explanation: '市场 berarti pasar.',
+      explanation: '办公室 berarti kantor.',
     };
     const first = checkQuestionQualityGates(goodQ, seen);
     expect(first.passed).toBe(true);
@@ -341,7 +341,7 @@ describe('5. Teacher Edit Ratio Tracking', () => {
 
     const edited: LessonPlanSnapshot = {
       ...base,
-      title: 'Belanja di Pasar Tradisional Beijing',
+      title: 'Komunikasi Rapat Kantor Internasional',
       grammarFocus: 'Pola 把字句 dan pelengkap arah.',
     };
     const ratio = computeLessonEditRatio(base, edited);
@@ -365,7 +365,7 @@ describe('6. Deterministic Cache & Offline Recovery', () => {
         })) as typeof fetch;
 
       const input = {
-        topic: 'Berbelanja di Pasar',
+        topic: 'Komunikasi Rapat Kantor',
         hskLevel: 'HSK 3',
         educationLevel: 'sma' as const,
         durationMinutes: 90,
@@ -413,18 +413,18 @@ describe('7. Server Gateway Validation & Deduplication', () => {
             id: `q-${idx + 1}`,
             section: idx % 3 === 0 ? 'Mendengar' : idx % 3 === 1 ? 'Membaca' : 'Menulis',
             questionType: 'multiple_choice',
-            prompt: `Soal pasar ${idx + 1}`,
-            sentenceChinese: `我想买苹果 ${idx + 1}`,
-            sentencePinyin: `Wǒ xiǎng mǎi píngguǒ ${idx + 1}`,
-            translation: 'Saya ingin membeli apel',
+            prompt: `Soal kantor ${idx + 1}`,
+            sentenceChinese: `同事准时参加会议 ${idx + 1}`,
+            sentencePinyin: `Tóngshì zhǔnshí cānjiā huìyì ${idx + 1}`,
+            translation: 'Rekan kerja mengikuti rapat tepat waktu',
             options: [
-              { text: '苹果' },
-              { text: '香蕉' },
-              { text: '茶' },
-              { text: '水' },
+              { text: '会议' },
+              { text: '报告' },
+              { text: '准时' },
+              { text: '办公室' },
             ],
             correctIndex: 0,
-            explanation: '苹果 berarti apel.',
+            explanation: '会议 berarti rapat.',
           }));
           return new Response(JSON.stringify(questions), {
             status: 200,
@@ -446,7 +446,7 @@ describe('7. Server Gateway Validation & Deduplication', () => {
       }) as typeof fetch;
 
       for (const topic of [
-        'Berbelanja di Pasar',
+        'Komunikasi Rapat Kantor',
         'Memperkenalkan Diri',
         'Arah dan Lokasi',
       ]) {
@@ -467,7 +467,7 @@ describe('7. Server Gateway Validation & Deduplication', () => {
 
       const qRes = await gw.generateQuestions(
         {
-          topic: 'Berbelanja di Pasar',
+          topic: 'Komunikasi Rapat Kantor',
           hskLevel: 'HSK 3',
           educationLevel: 'sma',
           count: 12,

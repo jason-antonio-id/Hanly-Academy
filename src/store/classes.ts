@@ -8,6 +8,7 @@ import {
 import { getDbSnapshot, persistDb } from './persistence';
 import { todayStr, nowDateTimeStr, parseLocalDate } from '../lib/date';
 import { createUniqueId } from '../lib/id';
+import { clearClassTombstone, markClassTombstones } from '../lib/supabase/repos/syncTombstones';
 
 export function registerOrGetStudent(
   data: Partial<StudentEntity> & { email?: string; name?: string; whatsapp?: string }
@@ -177,6 +178,7 @@ export function saveClass(classData: Omit<ClassEntity, 'id'> & { id?: string }):
     });
   }
 
+  clearClassTombstone(saved.id);
   persistDb({ ...db, students, classes, notifications });
   return saved;
 }
@@ -460,7 +462,22 @@ export function cancelClassDate(
 }
 
 export function deleteClass(classId: string) {
+  markClassTombstones([classId]);
   const db = getDbSnapshot();
   const classes = db.classes.filter((c) => c.id !== classId);
-  persistDb({ ...db, classes });
+  const agendas = db.agendas
+    .map((a) => {
+      if (!a.classIds.includes(classId)) return a;
+      const nextClassIds = a.classIds.filter((cid) => cid !== classId);
+      if (nextClassIds.length === 0 && (a.target?.mode === 'classes' || a.classIds.length === 1)) {
+        return null;
+      }
+      return {
+        ...a,
+        classIds: nextClassIds,
+        ...(a.target ? { target: { ...a.target, classIds: nextClassIds } } : {}),
+      };
+    })
+    .filter((a): a is NonNullable<typeof a> => Boolean(a));
+  persistDb({ ...db, classes, agendas });
 }

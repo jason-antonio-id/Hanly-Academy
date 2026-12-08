@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion, SectionReveal, useMotionSafe } from '../../lib/motion';
 import { quizQuestions } from '../../data/quizData';
-import { showToast } from '../../utils/toast';
+import { getSpeechTextForQuestion, speakChineseText } from '../../utils/chineseAudio';
 
 export const QuizPreviewSection: React.FC = () => {
   const shouldReduceMotion = useMotionSafe();
@@ -42,19 +42,19 @@ export const QuizPreviewSection: React.FC = () => {
     setShowResult(false);
   };
 
+  const previewSpeechText = currentQ
+    ? getSpeechTextForQuestion(currentQ, isAnswered ? 'review' : 'exam')
+    : null;
+
   const handlePlayAudio = () => {
-    if ('speechSynthesis' in window) {
-      setIsPlayingAudio(true);
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(currentQ.fullSentenceSpeech);
-      u.lang = 'zh-CN';
-      u.rate = 0.85;
-      u.onend = () => setIsPlayingAudio(false);
-      u.onerror = () => setIsPlayingAudio(false);
-      window.speechSynthesis.speak(u);
-    } else {
-      showToast('Text-to-speech tidak didukung di browser ini');
-    }
+    if (!previewSpeechText) return;
+    setIsPlayingAudio(true);
+    void speakChineseText(previewSpeechText, {
+      rate: 0.85,
+      onStart: () => setIsPlayingAudio(true),
+      onEnd: () => setIsPlayingAudio(false),
+      onError: () => setIsPlayingAudio(false),
+    });
   };
 
   return (
@@ -84,22 +84,24 @@ export const QuizPreviewSection: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handlePlayAudio}
-                    aria-label="Dengarkan pelafalan kalimat"
-                    title="Dengarkan audio"
-                    className={`w-11 h-11 sm:w-auto sm:px-3 rounded-[10px] border inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold transition-colors cursor-pointer tap-press ${
-                      isPlayingAudio
-                        ? 'bg-primary-soft border-primary-border text-primary'
-                        : 'bg-surface border-line text-ink hover:text-primary'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-[20px] text-primary">
-                      volume_up
-                    </span>
-                    <span className="hidden sm:inline">{isPlayingAudio ? 'Putar...' : 'Audio'}</span>
-                  </button>
+                  {previewSpeechText && (
+                    <button
+                      type="button"
+                      onClick={handlePlayAudio}
+                      aria-label="Dengarkan pelafalan kalimat"
+                      title="Dengarkan audio"
+                      className={`w-11 h-11 sm:w-auto sm:px-3 rounded-[10px] border inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold transition-colors cursor-pointer tap-press ${
+                        isPlayingAudio
+                          ? 'bg-primary-soft border-primary-border text-primary'
+                          : 'bg-surface border-line text-ink hover:text-primary'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[20px] text-primary">
+                        volume_up
+                      </span>
+                      <span className="hidden sm:inline">{isPlayingAudio ? 'Putar...' : 'Audio'}</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

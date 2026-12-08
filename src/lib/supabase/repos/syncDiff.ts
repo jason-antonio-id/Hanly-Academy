@@ -98,6 +98,12 @@ function diffCollection<T extends { id: string }>(
             }
           }
         }
+      } else if (collection === 'attempt') {
+        const prevAtt = prevItem as unknown as { releasedAt?: string } | undefined;
+        const nextAtt = nextItem as unknown as { releasedAt?: string };
+        if (nextAtt.releasedAt && prevAtt?.releasedAt !== nextAtt.releasedAt) {
+          eventHint = 'attempt_released';
+        }
       }
       out.push({
         collection,

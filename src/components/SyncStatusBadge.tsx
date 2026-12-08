@@ -8,28 +8,35 @@ export const SyncStatusBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
   const status = useSyncStatus();
   const { pendingOutboxCount } = useOfflineSyncStats();
 
-  const tone =
-    status === 'connected'
-      ? 'bg-success-soft text-success border-success-border'
-      : status === 'reconnecting'
-      ? 'bg-warning-soft text-warning border-warning-border'
-      : 'bg-surface-muted text-ink-muted border-line';
+  const isSyncing = status === 'syncing' || (status === 'connected' && pendingOutboxCount > 0);
+  const isOffline = status === 'reconnecting';
+  const isLocal = status === 'local';
 
-  const label =
-    status === 'connected'
-      ? 'Terhubung'
-      : status === 'reconnecting'
-      ? pendingOutboxCount > 0
-        ? `Antrean (${pendingOutboxCount})`
-        : 'Menyambung ulang'
-      : 'Offline';
+  const tone = isLocal
+    ? 'bg-surface-muted text-ink-muted border-line'
+    : isOffline
+    ? 'bg-warning-soft text-warning border-warning-border'
+    : isSyncing
+    ? 'bg-primary-soft text-primary border-primary-border'
+    : 'bg-success-soft text-success border-success-border';
 
-  const dotTone =
-    status === 'connected'
-      ? 'bg-success'
-      : status === 'reconnecting'
-      ? 'bg-warning'
-      : 'bg-ink-subtle';
+  const label = isLocal
+    ? 'Mode demo lokal (tidak tersinkron antar perangkat)'
+    : isOffline
+    ? 'Offline'
+    : isSyncing
+    ? pendingOutboxCount > 0
+      ? `Menyinkronkan (${pendingOutboxCount})`
+      : 'Menyinkronkan'
+    : 'Tersinkron';
+
+  const dotTone = isLocal
+    ? 'bg-ink-subtle'
+    : isOffline
+    ? 'bg-warning'
+    : isSyncing
+    ? 'bg-primary animate-pulse'
+    : 'bg-success';
 
   return (
     <span
@@ -38,12 +45,12 @@ export const SyncStatusBadge: React.FC<{ compact?: boolean }> = ({ compact = fal
           ? `Status sinkronisasi: ${label} · ${pendingOutboxCount} perubahan menunggu dikirim`
           : `Status sinkronisasi: ${label}`
       }
-      className={`inline-flex items-center gap-1.5 rounded-full border text-xs font-medium whitespace-nowrap ${
-        compact ? 'px-2 py-0.5' : 'px-2.5 py-1'
+      className={`inline-flex items-center gap-1.5 rounded-full border text-xs font-medium max-w-full ${
+        compact ? 'px-2 py-0.5 truncate max-w-[220px] sm:max-w-none' : 'px-2.5 py-1 whitespace-nowrap'
       } ${tone}`}
     >
       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotTone}`} />
-      <span>{label}</span>
+      <span className={compact ? 'truncate' : ''}>{label}</span>
     </span>
   );
 };

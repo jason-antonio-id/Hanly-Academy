@@ -8,6 +8,7 @@ import {
   FlashcardCountsByType,
   QuizEntity,
   computeScheduledSessionCount,
+  getAttemptVisibility,
 } from '../../store/db';
 import { AnimatedCounter } from '../../lib/motion';
 import { formatPostedAt } from '../../lib/date';
@@ -128,40 +129,52 @@ export const SiswaDashboardSidebar: React.FC<SiswaDashboardSidebarProps> = ({
       </Section>
 
       <Section title="Hasil Evaluasi Terbaru">
-        {latestEvaluatedAttempt && latestQuiz ? (
-          <Card tone="soft" padding="md" className="space-y-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <span className="text-xs font-medium text-primary">
-                  {latestQuiz.hskLevel} · Kuis Resmi
+        {latestEvaluatedAttempt && latestQuiz ? (() => {
+          const latestVis = getAttemptVisibility(latestEvaluatedAttempt, latestQuiz);
+          return (
+            <Card tone="soft" padding="md" className="space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <span className="text-xs font-medium text-primary">
+                    {latestQuiz.hskLevel} · Kuis Resmi
+                  </span>
+                  <h4 className="text-sm font-semibold text-ink mt-0.5 truncate">{latestQuiz.title}</h4>
+                  <p className="text-xs text-ink-muted mt-0.5">
+                    Diserahkan {latestEvaluatedAttempt.submittedAt || 'Hari Ini'}
+                  </p>
+                </div>
+
+                {latestVis.canSeeScore ? (
+                  <div className="text-right shrink-0">
+                    <div className="text-[22px] font-semibold text-primary tabular-nums leading-none">
+                      <AnimatedCounter value={latestEvaluatedAttempt.score} />
+                    </div>
+                    <div className="text-xs text-ink-muted tabular-nums mt-1">
+                      {latestEvaluatedAttempt.percentage}%
+                    </div>
+                  </div>
+                ) : (
+                  <Badge tone="warning">Menunggu penilaian</Badge>
+                )}
+              </div>
+
+              <div className="pt-2.5 border-t border-primary-border flex items-center justify-between text-xs">
+                <span className="text-primary font-medium flex items-center gap-1">
+                  <span className="material-symbols-outlined text-[16px]">
+                    {latestVis.canSeeScore ? 'verified' : 'schedule'}
+                  </span>
+                  {latestVis.canSeeScore ? 'Sudah Dinilai' : 'Menunggu penilaian guru'}
                 </span>
-                <h4 className="text-sm font-semibold text-ink mt-0.5 truncate">{latestQuiz.title}</h4>
-                <p className="text-xs text-ink-muted mt-0.5">
-                  Diserahkan {latestEvaluatedAttempt.submittedAt || 'Hari Ini'}
-                </p>
+                <Link
+                  to={`/siswa/latihan?attemptId=${encodeURIComponent(latestEvaluatedAttempt.id)}`}
+                  className="font-medium text-primary hover:underline"
+                >
+                  {latestVis.canSeeReview ? 'Tinjauan Soal' : 'Lihat Status'} &rarr;
+                </Link>
               </div>
-
-              <div className="text-right shrink-0">
-                <div className="text-[22px] font-semibold text-primary tabular-nums leading-none">
-                  <AnimatedCounter value={latestEvaluatedAttempt.score} />
-                </div>
-                <div className="text-xs text-ink-muted tabular-nums mt-1">
-                  {latestEvaluatedAttempt.percentage}%
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-2.5 border-t border-primary-border flex items-center justify-between text-xs">
-              <span className="text-primary font-medium flex items-center gap-1">
-                <span className="material-symbols-outlined text-[16px]">verified</span>
-                Sudah Dinilai
-              </span>
-              <Link to="/siswa/latihan" className="font-medium text-primary hover:underline">
-                Tinjauan Soal &rarr;
-              </Link>
-            </div>
-          </Card>
-        ) : (
+            </Card>
+          );
+        })() : (
           <Card padding="md" className="text-center text-sm text-ink-muted">
             Belum ada riwayat kuis yang diselesaikan.
           </Card>

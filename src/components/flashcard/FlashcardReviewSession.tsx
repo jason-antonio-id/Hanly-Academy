@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FlashcardEntity, FlashcardType, Sm2Rating } from '../../store/db';
 import { showToast } from '../../utils/toast';
+import { speakChineseText } from '../../utils/chineseAudio';
 import { motion, useMotionSafe } from '../../lib/motion';
 import { Badge, Button, Card, EmptyState, IconButton, SegmentedControl } from '../ui';
 
@@ -60,15 +61,7 @@ export const FlashcardReviewSession: React.FC<FlashcardReviewSessionProps> = ({
 
   const speakChinese = (text: string) => {
     if (!text) return;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'zh-CN';
-      u.rate = 0.85;
-      window.speechSynthesis.speak(u);
-    } else {
-      showToast('Browser tidak mendukung pemutaran suara.');
-    }
+    void speakChineseText(text, { rate: 0.85 });
   };
 
   const handlePracticeSpeech = (e: React.MouseEvent) => {

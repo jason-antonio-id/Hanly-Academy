@@ -93,7 +93,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           id: `stu-${s.id}`,
           category: 'Siswa',
           title: `${s.name} (${s.hanzi})`,
-          subtitle: `${s.hskLevel} · ${s.univ} · Buka Chat`,
+          subtitle: `${s.univ || 'Siswa'} · Buka Chat`,
           icon: 'person',
           path: `/guru/chat/${s.id}`,
         });
@@ -135,7 +135,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         title: m.title,
         subtitle: `${m.level} · ${m.category}`,
         icon: 'auto_stories',
-        path: role === 'guru' ? '/guru/materi' : '/siswa/materi',
+        path: `${role === 'guru' ? '/guru/materi' : '/siswa/materi'}?buka=${encodeURIComponent(m.id)}`,
       });
     });
 
@@ -174,7 +174,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             title: n.title,
             subtitle: n.tags.join(' · '),
             icon: 'edit_note',
-            path: '/siswa/catatan',
+            path: `/siswa/catatan?buka=${encodeURIComponent(n.id)}`,
           });
         });
 
@@ -197,9 +197,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           id: `tnote-${tn.id}`,
           category: 'Catatan Siswa',
           title: st ? `${st.name} · ${tn.category}` : tn.category,
-          subtitle: tn.body.slice(0, 60),
+          subtitle: tn.body.replace(/<[^>]+>/g, ' ').slice(0, 60),
           icon: 'rate_review',
-          path: '/guru/catatan',
+          path: `/guru/catatan?buka=${encodeURIComponent(tn.id)}`,
         });
       });
     }

@@ -8,7 +8,14 @@ import {
   EducationLevel,
   LessonPlanSnapshot,
 } from '../../store/types';
-import { aiGateway, findLatestCachedByFeature, sanitizeFreeTextForPrompt, MAX_FREE_TEXT_CHARS, AiGatewayError } from '../../services/ai';
+import {
+  aiGateway,
+  findLatestCachedByFeature,
+  sanitizeFreeTextForPrompt,
+  MAX_FREE_TEXT_CHARS,
+  AiGatewayError,
+  runSimulatedLessonPlan,
+} from '../../services/ai';
 
 interface LessonWizardSheetProps {
   isOpen: boolean;
@@ -46,7 +53,7 @@ export const LessonWizardSheet: React.FC<LessonWizardSheetProps> = ({
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [classId, setClassId] = useState<string>(classes[0]?.id || '');
-  const [topic, setTopic] = useState('Berbelanja di Pasar');
+  const [topic, setTopic] = useState('Komunikasi Rapat & Dunia Kerja');
   const [hskLevel, setHskLevel] = useState('HSK 3');
   const [educationLevel, setEducationLevel] = useState<EducationLevel>(defaultEducationLevel);
   const [durationMinutes, setDurationMinutes] = useState(90);
@@ -94,7 +101,7 @@ export const LessonWizardSheet: React.FC<LessonWizardSheetProps> = ({
     onClose();
   };
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (source: 'gemini' | 'simulation' = 'gemini') => {
     if (!topic.trim()) {
       setErrorInfo({ message: 'Topik pembelajaran wajib diisi.' });
       setStep(1);
@@ -107,19 +114,20 @@ export const LessonWizardSheet: React.FC<LessonWizardSheetProps> = ({
     abortRef.current = controller;
 
     try {
-      const result = await aiGateway.generateLessonPlan(
-        {
-          classId: classId || undefined,
-          topic: sanitizeFreeTextForPrompt(topic),
-          hskLevel,
-          educationLevel,
-          durationMinutes,
-          teachingStyle,
-          focusSkills,
-          sourceNotes: sanitizeFreeTextForPrompt(sourceNotes) || undefined,
-        },
-        { signal: controller.signal, teacherId }
-      );
+      const payload = {
+        classId: classId || undefined,
+        topic: sanitizeFreeTextForPrompt(topic),
+        hskLevel,
+        educationLevel,
+        durationMinutes,
+        teachingStyle,
+        focusSkills,
+        sourceNotes: sanitizeFreeTextForPrompt(sourceNotes) || undefined,
+      };
+      const result =
+        source === 'simulation'
+          ? await runSimulatedLessonPlan(payload, { teacherId })
+          : await aiGateway.generateLessonPlan(payload, { signal: controller.signal, teacherId });
 
       onDraftReady({
         snapshot: result.data,
@@ -225,7 +233,7 @@ export const LessonWizardSheet: React.FC<LessonWizardSheetProps> = ({
                 </Select>
               </FormField>
 
-              <FormField label="Topik pelajaran" required hint="Contoh: Berbelanja di Pasar, Memperkenalkan Diri, Arah dan Lokasi">
+              <FormField label="Topik pelajaran" required hint="Contoh: Komunikasi Rapat & Dunia Kerja, Laporan & Email Bisnis, Wawancara Kerja">
                 <Input
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
@@ -334,7 +342,7 @@ export const LessonWizardSheet: React.FC<LessonWizardSheetProps> = ({
             </div>
           )}
 
-          <div className="pt-3 border-t border-line flex items-center justify-between gap-2">
+          <div className="pt-3 border-t border-line flex flex-wrap items-center justify-between gap-2">
             <div>
               {step > 1 && (
                 <Button variant="ghost" onClick={() => setStep((step - 1) as 1 | 2)}>
@@ -342,7 +350,7 @@ export const LessonWizardSheet: React.FC<LessonWizardSheetProps> = ({
                 </Button>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="secondary" onClick={handleClose}>
                 Batal
               </Button>
@@ -351,9 +359,18 @@ export const LessonWizardSheet: React.FC<LessonWizardSheetProps> = ({
                   Lanjut
                 </Button>
               ) : (
-                <Button icon="auto_awesome" onClick={handleGenerate}>
-                  Susun Draf AI
-                </Button>
+                <>
+                  <Button
+                    variant="secondary"
+                    icon="science"
+                    onClick={() => void handleGenerate('simulation')}
+                  >
+                    Buat Data Simulasi
+                  </Button>
+                  <Button icon="auto_awesome" onClick={() => void handleGenerate('gemini')}>
+                    Susun dengan Gemini AI
+                  </Button>
+                </>
               )}
             </div>
           </div>

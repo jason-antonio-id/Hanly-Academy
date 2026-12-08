@@ -48,11 +48,19 @@ export const GuruPenilaianScreen: React.FC = () => {
     return true;
   });
 
-  const handleGradeSubmit = (feedback: string, options?: GradeAttemptOptions) => {
+  const handleGradeSubmit = (
+    feedback: string,
+    options?: GradeAttemptOptions,
+    releaseToStudent = true
+  ) => {
     if (!selectedAttempt) return;
-    dbActions.gradeAttempt(selectedAttempt.id, feedback, true, options);
-    showToast('Nilai dan umpan balik berhasil diperbarui & dikirim ke siswa.');
-    setSelectedAttemptId(null);
+    dbActions.gradeAttempt(selectedAttempt.id, feedback, releaseToStudent, options);
+    if (releaseToStudent) {
+      showToast('Nilai berhasil dirilis ke siswa.');
+      setSelectedAttemptId(null);
+    } else {
+      showToast('Nilai tersimpan sebagai draf penilaian guru.');
+    }
   };
 
   const selectedQuiz = selectedAttempt ? quizzes.find((q) => q.id === selectedAttempt.quizId) : null;

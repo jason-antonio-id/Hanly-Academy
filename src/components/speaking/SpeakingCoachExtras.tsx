@@ -1,6 +1,40 @@
 import React from 'react';
 import { Badge, Button, Card, Input, Select, Sheet } from '../ui';
 import type { SpeakingPracticeRecord } from '../../store/wave2Types';
+import type { AiSpeechOutput } from '../../services/ai';
+
+export function buildSpeakingRecordPayload(params: {
+  studentId: string;
+  pseudonymId: string;
+  classId?: string;
+  targetText: string;
+  targetPinyin: string;
+  speech: AiSpeechOutput;
+  audioMediaKey?: string;
+  audioExpiresAtMs?: number;
+  requestedTeacherReview: boolean;
+}): Omit<SpeakingPracticeRecord, 'id' | 'createdAt'> {
+  return {
+    studentId: params.studentId,
+    pseudonymId: params.pseudonymId,
+    classId: params.classId,
+    targetText: params.targetText,
+    targetPinyin: params.targetPinyin,
+    transcript: params.speech.transcriptHanzi || params.speech.transcript,
+    transcriptPinyin: params.speech.transcriptPinyin || params.speech.pinyinGuess,
+    wordMatches: params.speech.wordMatches,
+    rangeScore: params.speech.estimatedScore || params.speech.rangeScore,
+    confidence: params.speech.overallConfidence ?? params.speech.confidence,
+    toneFlags: params.speech.toneFlags || params.speech.toneNotes,
+    fluencyNote: params.speech.fluencyNote,
+    tips: params.speech.tips,
+    suggestion: params.speech.suggestion,
+    audioMediaKey: params.audioMediaKey,
+    audioExpiresAtMs: params.audioExpiresAtMs,
+    requestedTeacherReview: params.requestedTeacherReview,
+    sharedWithTeacher: params.requestedTeacherReview,
+  };
+}
 
 export function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {

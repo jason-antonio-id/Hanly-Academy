@@ -11,6 +11,7 @@ import { MAX_FILE_SIZE_BYTES } from '../../utils/idb';
 import { uploadPrivateFile } from '../../lib/supabase/repos/storageRepo';
 import { sanitizeFilename } from '../../lib/sanitize';
 import { showToast } from '../../utils/toast';
+import { pickSupportedRecorderMimeType } from '../../utils/chineseAudio';
 import { createUniqueId } from '../../lib/id';
 import { useAuth } from '../../context/AuthContext';
 
@@ -145,14 +146,19 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     if (!canRecordAudio || disabled) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
+      const supportedMime = pickSupportedRecorderMimeType();
+      const mr = supportedMime
+        ? new MediaRecorder(stream, { mimeType: supportedMime })
+        : new MediaRecorder(stream);
       chunksRef.current = [];
       mr.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       mr.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunksRef.current, { type: mr.mimeType || 'audio/webm' });
+        const blob = new Blob(chunksRef.current, {
+          type: mr.mimeType || supportedMime || 'audio/webm',
+        });
         const { blobKey: key } = await uploadPrivateFile({
           bucket: 'chat-media',
           blob,

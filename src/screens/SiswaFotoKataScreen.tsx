@@ -2,9 +2,10 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Badge, Button, Card, Input, PageHeader } from '../components/ui';
 import { StudentAiGate, type StudentAiContextValue } from '../components/ai/StudentAiGate';
 import { AiBadge } from '../components/ai/AiTransparencySheet';
-import { aiGateway, type AiVisionOutput } from '../services/ai';
+import { aiGateway, runSimulatedVisionAnalysis, type AiVisionOutput } from '../services/ai';
 import { getStudentDailyUsage, STUDENT_DAILY_LIMITS } from '../store/aiConsentStore';
 import { dbActions, useDb } from '../store/db';
+import { speakChineseText } from '../utils/chineseAudio';
 import { showToast } from '../utils/toast';
 import { useConnectivity } from '../lib/sync/connectivity';
 import {
@@ -195,26 +196,43 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
     }
   };
 
-  const speakWordAndExample = (out: AiVisionOutput) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      showToast('Perangkat ini belum mendukung pemutaran suara otomatis.');
+  const handleAnalyzeSimulation = async (overrideHint?: string) => {
+    const effectiveHint = (overrideHint ?? hintLabel).trim();
+    if (!imageBase64 && !effectiveHint) {
+      setErrorMsg('Ambil foto benda terlebih dahulu atau pilih contoh benda.');
       return;
     }
-    window.speechSynthesis.cancel();
-    const wordUtterance = new SpeechSynthesisUtterance(out.hanzi);
-    wordUtterance.lang = 'zh-CN';
-    wordUtterance.rate = 0.85;
-
-    if (out.exampleSentence?.hanzi) {
-      const exText = out.exampleSentence.hanzi;
-      wordUtterance.onend = () => {
-        const exUtterance = new SpeechSynthesisUtterance(exText);
-        exUtterance.lang = 'zh-CN';
-        exUtterance.rate = 0.85;
-        window.speechSynthesis.speak(exUtterance);
-      };
+    setAnalyzing(true);
+    setErrorMsg(null);
+    try {
+      const res = await runSimulatedVisionAnalysis(
+        {
+          classId: ctx.classId,
+          pseudonymId: ctx.pseudonymId,
+          hskLevel: ctx.hskLevel,
+          imageBase64,
+          mimeType,
+          hintLabel: effectiveHint || undefined,
+        },
+        { teacherId: ctx.studentId }
+      );
+      setResult(res.data);
+      showToast('Hasil pengenalan simulasi ditampilkan (tanpa kuota Gemini).');
+    } finally {
+      setAnalyzing(false);
     }
-    window.speechSynthesis.speak(wordUtterance);
+  };
+
+  const speakWordAndExample = (out: AiVisionOutput) => {
+    const exText = out.exampleSentence?.hanzi?.trim();
+    void speakChineseText(out.hanzi, {
+      rate: 0.85,
+      onEnd: () => {
+        if (exText) {
+          void speakChineseText(exText, { rate: 0.85, silent: true });
+        }
+      },
+    });
   };
 
   const saveWordToFlashcard = (out: AiVisionOutput) => {
@@ -238,13 +256,11 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
     <div className="space-y-4">
       <Card padding="md" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <AiBadge label="Foto Kata · Pengenalan Benda Mandarin" variant="subtle" />
-          <div className="flex items-center gap-2">
-            {imageSizeKB > 0 && <Badge tone="neutral">{imageSizeKB} KB</Badge>}
-            <Badge tone={remainingQuota > 0 ? 'neutral' : 'warning'}>
-              Sisa {remainingQuota}/{STUDENT_DAILY_LIMITS.fotoKata} hari ini
-            </Badge>
-          </div>
+          <AiBadge label="Foto Kata" variant="subtle" />
+          <span className="text-xs text-ink-muted tabular-nums">
+            {imageSizeKB > 0 ? `${imageSizeKB} KB · ` : ''}
+            Sisa {remainingQuota}/{STUDENT_DAILY_LIMITS.fotoKata} hari ini
+          </span>
         </div>
 
         <input
@@ -316,15 +332,12 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
           />
           {!previewUrl && (
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <span className="text-xs text-ink-subtle mr-1">Coba contoh cepat:</span>
+              <span className="text-xs text-ink-subtle mr-1">Contoh cepat:</span>
               {QUICK_SAMPLE_HINTS.map((sample) => (
                 <button
                   key={sample.hint}
                   type="button"
-                  onClick={() => {
-                    setHintLabel(sample.hint);
-                    void handleAnalyze(sample.hint);
-                  }}
+                  onClick={() => setHintLabel(sample.hint)}
                   className="min-h-[32px] px-2.5 py-1 rounded-lg bg-canvas border border-line text-xs text-ink hover:border-primary cursor-pointer"
                 >
                   {sample.label}
@@ -341,17 +354,27 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
           </span>
         </div>
 
-        <Button
-          icon="search"
-          disabled={analyzing || (!imageBase64 && !hintLabel.trim())}
-          onClick={() => void handleAnalyze()}
-        >
-          {analyzing
-            ? 'Mengenali Benda...'
-            : connectivity !== 'online'
-            ? 'Antrekan Foto (Offline)'
-            : 'Identifikasi Benda'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            icon="science"
+            disabled={analyzing || (!imageBase64 && !hintLabel.trim())}
+            onClick={() => void handleAnalyzeSimulation()}
+          >
+            {analyzing ? 'Memproses...' : 'Identifikasi Simulasi'}
+          </Button>
+          <Button
+            icon="auto_awesome"
+            disabled={analyzing || (!imageBase64 && !hintLabel.trim())}
+            onClick={() => void handleAnalyze()}
+          >
+            {analyzing
+              ? 'Mengenali Benda...'
+              : connectivity !== 'online'
+              ? 'Antrekan Foto (Offline)'
+              : 'Identifikasi Gemini AI'}
+          </Button>
+        </div>
 
         {pendingVisionCount > 0 && (
           <p className="text-xs text-warning font-medium">
@@ -392,18 +415,18 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
                 <span className="text-sm font-medium text-primary">{result.pinyin}</span>
               </div>
               <p className="text-sm font-semibold text-ink">{result.meaningId}</p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {result.partOfSpeech && <Badge tone="neutral">{result.partOfSpeech}</Badge>}
-              {result.measureWord && <Badge tone="neutral">{result.measureWord}</Badge>}
-              {result.categoryTag && <Badge tone="neutral">{result.categoryTag}</Badge>}
-              {result.confidence < 0.5 ? (
-                <Badge tone="warning">Perkiraan AI</Badge>
-              ) : (
-                <Badge tone="success">{Math.round(result.confidence * 100)}% cocok</Badge>
+              {(result.partOfSpeech || result.measureWord || result.categoryTag) && (
+                <p className="text-xs text-ink-muted">
+                  {[result.partOfSpeech, result.measureWord, result.categoryTag].filter(Boolean).join(' · ')}
+                </p>
               )}
             </div>
+
+            {result.confidence < 0.5 ? (
+              <Badge tone="warning">Perkiraan AI</Badge>
+            ) : (
+              <Badge tone="success">{Math.round(result.confidence * 100)}% cocok</Badge>
+            )}
           </div>
 
           {result.exampleSentence?.hanzi && (

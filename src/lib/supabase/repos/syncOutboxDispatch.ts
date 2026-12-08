@@ -51,6 +51,7 @@ import {
 } from './userDocsRepo';
 import {
   deleteChatMessageInSupabase,
+  deleteNotificationInSupabase,
   fanoutNotificationRpc,
   markMessagesReadInSupabase,
   markNotificationReadInSupabase,
@@ -117,7 +118,7 @@ export async function dispatchOutboxItemToSupabase(
           body: `${db.teacherProfile?.name || 'Pengajar'} mengunggah modul ${mat.level}.`,
           attachments: mat.attachments || [],
           target,
-          link: '/siswa/materi',
+          link: `/siswa/materi?buka=${encodeURIComponent(mat.id)}`,
           relatedType: 'material',
           relatedId: mat.id,
         });
@@ -255,7 +256,7 @@ export async function dispatchOutboxItemToSupabase(
         });
       } else if (user.role === 'guru' && att.status === 'dinilai') {
         await gradeAttemptInSupabase(att);
-        if (att.releasedAt) {
+        if (att.releasedAt && item.eventHint === 'attempt_released') {
           await fanoutNotificationRpc({
             type: 'nilai',
             title: 'Hasil Kuis Dirilis',
@@ -302,7 +303,7 @@ export async function dispatchOutboxItemToSupabase(
             title: `Catatan Pembelajaran dari ${db.teacherProfile?.name || 'Pengajar'}`,
             body: note.body.slice(0, 120),
             target: { mode: 'students', classIds: [], studentIds: [note.studentId] },
-            link: '/siswa/catatan',
+            link: `/siswa/catatan?buka=${encodeURIComponent(note.id)}`,
             relatedType: 'teacher_note',
             relatedId: note.id,
           });
@@ -450,6 +451,10 @@ export async function dispatchOutboxItemToSupabase(
     }
     case 'notification': {
       const notif = item.data as unknown as NotificationEntity;
+      if (item.deleted) {
+        await deleteNotificationInSupabase(notif.id);
+        return;
+      }
       const isRead =
         notif.readBy.includes(uid) ||
         (user.email ? notif.readBy.includes(user.email) : false);

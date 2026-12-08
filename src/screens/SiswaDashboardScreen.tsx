@@ -5,6 +5,8 @@ import {
   useDb,
   FileAttachment,
   expandAgendasInRange,
+  getAttemptVisibility,
+  getGradableQuestions,
   isAgendaVisibleToStudent,
   isVisibleTo,
   normalizeTargetSpec,
@@ -193,9 +195,8 @@ export const SiswaDashboardScreen: React.FC = () => {
           </p>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5 sm:gap-3 shrink-0">
-          <Stat label="Level" value={currentStudent?.hskLevel || 'Belum Diuji'} accent="primary" />
-          <Stat label="Kehadiran" value={`${attendanceStats?.percentage ?? 100}%`} />
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 shrink-0">
+          <Stat label="Kehadiran" value={`${attendanceStats?.percentage ?? 100}%`} accent="primary" />
           <Stat label="Kelas Aktif" value={<AnimatedCounter value={enrolledClasses.length} />} />
         </div>
       </Card>
@@ -365,33 +366,36 @@ export const SiswaDashboardScreen: React.FC = () => {
                 </Card>
               ) : (
                 <div className="bg-surface rounded-xl border border-line divide-y divide-line overflow-hidden">
-                  {pendingQuizzes.slice(0, 3).map(({ quiz, attempt, status }) => (
-                    <ListRow
-                      key={quiz.id}
-                      title={quiz.title}
-                      subtitle={`${quiz.hskLevel} · ${quiz.questions.length} soal · ${
-                        quiz.timeLimitMinutes > 0 ? `${quiz.timeLimitMinutes} mnt` : 'Bebas'
-                      }`}
-                      trailing={
-                        status === 'dinilai' ? (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => navigate(`/siswa/ujian/${quiz.id}`)}
-                          >
-                            Nilai {attempt?.score}
-                          </Button>
-                        ) : (
-                          <Button
-                            size="sm"
-                            onClick={() => navigate(`/siswa/ujian/${quiz.id}`)}
-                          >
-                            {status === 'berjalan' ? 'Lanjutkan' : 'Mulai'}
-                          </Button>
-                        )
-                      }
-                    />
-                  ))}
+                  {pendingQuizzes.slice(0, 3).map(({ quiz, attempt, status }) => {
+                    const vis = getAttemptVisibility(attempt, quiz);
+                    return (
+                      <ListRow
+                        key={quiz.id}
+                        title={quiz.title}
+                        subtitle={`${quiz.hskLevel} · ${getGradableQuestions(quiz).length} soal · ${
+                          quiz.timeLimitMinutes > 0 ? `${quiz.timeLimitMinutes} mnt` : 'Bebas'
+                        }`}
+                        trailing={
+                          attempt && status !== 'berjalan' ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => navigate(`/siswa/latihan?attemptId=${encodeURIComponent(attempt.id)}`)}
+                            >
+                              {vis.canSeeScore ? `Nilai ${attempt.score}` : 'Menunggu Nilai'}
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              onClick={() => navigate(`/siswa/ujian/${quiz.id}`)}
+                            >
+                              {status === 'berjalan' ? 'Lanjutkan' : 'Mulai'}
+                            </Button>
+                          )
+                        }
+                      />
+                    );
+                  })}
                 </div>
               )}
             </Section>

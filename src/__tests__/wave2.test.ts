@@ -206,16 +206,16 @@ describe('Kuis Live, Timer, & LocalLiveRepo', () => {
           id: 'q-snap-1',
           section: 'Membaca',
           type: 'Kosakata',
-          sentenceChinese: '我每天去 ____ 买苹果。',
-          sentencePinyin: 'Wǒ měitiān qù ____ mǎi píngguǒ.',
-          translation: 'Saya setiap hari ke pasar membeli apel.',
+          sentenceChinese: '我每天早上在 ____ 开会。',
+          sentencePinyin: 'Wǒ měitiān zǎoshang zài ____ kāihuì.',
+          translation: 'Saya setiap pagi rapat di kantor.',
           options: [
-            { text: '市场', pinyin: 'shìchǎng' },
+            { text: '办公室', pinyin: 'bàngōngshì' },
             { text: '医院', pinyin: 'yīyuàn' },
           ],
           correctIndex: 0,
           points: 10,
-          explanation: '市场 berarti pasar.',
+          explanation: '办公室 berarti kantor.',
         },
       ],
       classId: 'cls-adult',
@@ -380,23 +380,23 @@ describe('AI Consent Tunggal, Kuota 40/hari, Retention 30 Hari, BM25, & Speaking
     const lessons: LessonPlanEntity[] = [
       {
         id: 'lp-1',
-        title: 'Belanja di Pasar',
-        topic: 'Menawar Harga',
+        title: 'Komunikasi Rapat Kantor',
+        topic: 'Menyiapkan Jadwal Rapat',
         hskLevel: 'HSK 2',
         educationLevel: 'mahasiswa',
         durationMinutes: 60,
         teachingStyle: 'Komunikatif',
         focusSkills: ['Berbicara', 'Kosakata'],
-        objectives: ['Mampu menawar harga'],
-        grammarFocus: '太贵了 (terlalu mahal)',
+        objectives: ['Mampu hadir rapat tepat waktu'],
+        grammarFocus: '会议准时 (rapat tepat waktu)',
         vocabulary: [
           {
-            hanzi: '便宜',
-            pinyin: 'piányi',
-            meaning: 'murah',
-            exampleHanzi: '可以便宜一点吗？',
-            examplePinyin: 'Kěyǐ piányi yīdiǎn ma?',
-            exampleMeaning: 'Boleh lebih murah sedikit?',
+            hanzi: '准时',
+            pinyin: 'zhǔnshí',
+            meaning: 'tepat waktu',
+            exampleHanzi: '请大家准时参加会议。',
+            examplePinyin: 'Qǐng dàjiā zhǔnshí cānjiā huìyì.',
+            exampleMeaning: 'Mohon semuanya hadir rapat tepat waktu.',
           },
         ],
         phases: [
@@ -406,8 +406,8 @@ describe('AI Consent Tunggal, Kuota 40/hari, Retention 30 Hari, BM25, & Speaking
             durationMinutes: 20,
             role: 'I',
             teacherSteps: 'Peragakan dialog',
-            studentActivity: 'Latihan menawar',
-            targetMandarin: '太贵了，便宜一点',
+            studentActivity: 'Latihan dialog rapat',
+            targetMandarin: '会议准时开始，请准备报告',
           },
         ],
         closingReflection: 'Ulangi kosakata utama',
@@ -441,10 +441,10 @@ describe('AI Consent Tunggal, Kuota 40/hari, Retention 30 Hari, BM25, & Speaking
     expect(docs).toHaveLength(2);
     docs.forEach((d) => expect(d.text.length).toBeLessThanOrEqual(MAX_CHUNK_CHARS));
 
-    const emptyRes = retrieveTopBm25Chunks('belanja', []);
+    const emptyRes = retrieveTopBm25Chunks('rapat', []);
     expect(emptyRes.grounded).toBe(false);
 
-    const hitRes = retrieveTopBm25Chunks('harga terlalu mahal', docs);
+    const hitRes = retrieveTopBm25Chunks('rapat tepat waktu', docs);
     expect(hitRes.grounded).toBe(true);
     expect(hitRes.chunks.length).toBeLessThanOrEqual(MAX_CONTEXT_CHUNKS);
     expect(hitRes.chunks[0].id).toBe('lp-1');
@@ -575,10 +575,10 @@ describe('AI Consent Tunggal, Kuota 40/hari, Retention 30 Hari, BM25, & Speaking
     saveTutorShare({
       studentId: 'stu-1',
       classId: 'cls-adult',
-      question: 'Arti kata 便宜?',
-      aiSummary: 'Artinya murah.',
-      citations: ['Bab Pasar'],
-      topicTag: 'kosakata_pasar',
+      question: 'Arti kata 准时?',
+      aiSummary: 'Artinya tepat waktu.',
+      citations: ['Bab Rapat'],
+      topicTag: 'kosakata_rapat',
     });
     expect(getDbSnapshot().tutorShares?.length).toBe(1);
     await deleteMyAiData('stu-1');

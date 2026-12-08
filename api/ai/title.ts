@@ -3,6 +3,7 @@ import { requireAuthUser } from '../_lib/auth.js';
 import { checkAiKillSwitch, createGeminiClient } from '../_lib/gemini.js';
 import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http.js';
 import { TITLE_SYSTEM_PROMPT } from '../_lib/prompts.js';
+import { evaluateXiaoBaoText, OFF_TOPIC_SESSION_TITLE } from '../_lib/xiaoBaoGuard.js';
 import { getServerEnv } from '../_lib/supabase.js';
 import { ChatTitleRequestSchema } from '../_lib/validation.js';
 
@@ -19,6 +20,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   const parsed = ChatTitleRequestSchema.safeParse(getJsonBody(req));
   if (!parsed.success) {
     sendJson(res, 400, { code: 'invalid_input', message: 'Pesan awal tidak valid.' });
+    return;
+  }
+
+  const guard = evaluateXiaoBaoText(parsed.data.firstMessage);
+  if (!guard.allowed) {
+    sendJson(res, 200, { title: OFF_TOPIC_SESSION_TITLE });
     return;
   }
 

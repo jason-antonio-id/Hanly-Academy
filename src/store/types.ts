@@ -223,7 +223,12 @@ export interface AttemptEntity {
   feedback?: string;
   releasedAt?: string;
   dikerjakanOffline?: boolean;
-  revealedKeys?: Array<{ index: number; correctIndex: number; explanation: string }>;
+  revealedKeys?: Array<{
+    index: number;
+    correctIndex: number;
+    explanation: string;
+    acceptedAnswers?: string[];
+  }>;
 }
 
 export interface AnnouncementEntity {

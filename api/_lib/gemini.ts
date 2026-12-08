@@ -1,10 +1,42 @@
-import { GoogleGenAI } from '@google/genai';
+import {
+  GoogleGenAI,
+  HarmBlockThreshold,
+  HarmCategory,
+  type SafetySetting,
+} from '@google/genai';
 import type { VercelResponse } from '@vercel/node';
 import type { VerifiedUser } from './auth.js';
 import { sendJson } from './http.js';
 import { consumeRateLimit } from './rateLimit.js';
 import { getServerEnv, getServiceClient } from './supabase.js';
 import { findForbiddenPrivacyKey } from './validation.js';
+
+export const XIAO_BAO_SAFETY_SETTINGS: SafetySetting[] = [
+  {
+    category: HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT,
+    threshold: HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+  },
+  {
+    category: HarmCategory.HARM_CATEGORY_HARASSMENT,
+    threshold: HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+  },
+  {
+    category: HarmCategory.HARM_CATEGORY_HATE_SPEECH,
+    threshold: HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+  },
+  {
+    category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
+    threshold: HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+  },
+];
+
+const SAFETY_BLOCK_REASONS = new Set([
+  'SAFETY',
+  'BLOCKLIST',
+  'PROHIBITED_CONTENT',
+  'SPII',
+  'IMAGE_SAFETY',
+]);
 
 const AI_TIMEOUT_MS = 25_000;
 
@@ -40,6 +72,7 @@ export async function generateJsonWithRetry(params: {
   userPrompt: string;
   inlineAudio?: { mimeType: string; data: string };
   inlineImage?: { mimeType: string; data: string };
+  safetySettings?: SafetySetting[];
 }): Promise<unknown> {
   const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [
     { text: params.userPrompt },
@@ -58,20 +91,65 @@ export async function generateJsonWithRetry(params: {
       config: {
         systemInstruction: params.systemInstruction,
         responseMimeType: 'application/json',
+        ...(params.safetySettings ? { safetySettings: params.safetySettings } : {}),
       },
     });
     const timeoutPromise = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error('AI_TIMEOUT')), AI_TIMEOUT_MS)
     );
     const response = await Promise.race([work, timeoutPromise]);
-    return parseJsonStrict(response.text || '');
+    const finishReason = String(
+      (response as { candidates?: Array<{ finishReason?: string }> }).candidates?.[0]
+        ?.finishReason || ''
+    ).toUpperCase();
+    const blockReason = String(
+      (response as { promptFeedback?: { blockReason?: string } }).promptFeedback?.blockReason || ''
+    ).toUpperCase();
+    if (SAFETY_BLOCK_REASONS.has(finishReason) || Boolean(blockReason)) {
+      throw new Error('AI_SAFETY_BLOCKED');
+    }
+    try {
+      return parseJsonStrict(response.text || '');
+    } catch (e) {
+      if (e instanceof Error && /safety|blocked|prohibited/i.test(e.message)) {
+        throw new Error('AI_SAFETY_BLOCKED');
+      }
+      throw e;
+    }
   };
 
   try {
     return await runOnce();
   } catch (err) {
-    if (err instanceof Error && err.message === 'AI_TIMEOUT') throw err;
+    if (
+      err instanceof Error &&
+      (err.message === 'AI_TIMEOUT' || err.message === 'AI_SAFETY_BLOCKED')
+    ) {
+      throw err;
+    }
     return await runOnce();
+  }
+}
+
+export async function hasActiveStudentExamInSupabase(studentId: string): Promise<boolean> {
+  try {
+    const client = getServiceClient();
+    const { data } = await client
+      .from('attempts')
+      .select('id, deadline_at')
+      .eq('student_id', studentId)
+      .eq('status', 'berjalan')
+      .limit(5);
+    if (!data || data.length === 0) return false;
+    const now = Date.now();
+    return data.some((row) => {
+      const dl = (row as { deadline_at?: string }).deadline_at;
+      if (!dl) return true;
+      const ms = new Date(dl).getTime();
+      return Number.isNaN(ms) || ms >= now - 60_000;
+    });
+  } catch {
+    return false;
   }
 }
 

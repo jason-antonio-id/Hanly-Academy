@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useDb, dbActions, FileAttachment, TargetSpec, normalizeTargetSpec } from '../store/db';
 import { FileUploader } from '../components/FileUploader';
-import { TargetPicker } from '../components/TargetPicker';
+import { TargetPicker, loadLastTargetSpec, saveLastTargetSpec } from '../components/TargetPicker';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { showToast } from '../utils/toast';
 import { Button, Card, FormField, IconButton, Input, PageHeader, Select } from '../components/ui';
@@ -33,10 +33,14 @@ export const GuruFormMateriScreen: React.FC = () => {
   const [category, setCategory] = useState('Tata Bahasa');
   const [type, setType] = useState('PDF Guide');
   const [description, setDescription] = useState('');
-  const [target, setTarget] = useState<TargetSpec>({
-    mode: 'classes',
-    classIds: db.classes.length > 0 ? [db.classes[0].id] : [],
-    studentIds: [],
+  const [target, setTarget] = useState<TargetSpec>(() => {
+    const remembered = loadLastTargetSpec(db.classes.map((c) => c.id));
+    if (remembered) return remembered;
+    return {
+      mode: 'classes',
+      classIds: db.classes.length > 0 ? [db.classes[0].id] : [],
+      studentIds: [],
+    };
   });
   const [attachments, setAttachments] = useState<FileAttachment[]>([]);
   const [status, setStatus] = useState<'draft' | 'published'>('published');
@@ -70,14 +74,13 @@ export const GuruFormMateriScreen: React.FC = () => {
     }
   }, [existingMat, prefillState]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveMaterialWithSpec = (specToSave: TargetSpec, publishStatus: 'draft' | 'published') => {
     if (!title.trim() || !description.trim()) {
       showToast('Harap lengkapi judul dan deskripsi materi');
       return;
     }
 
-    const norm = normalizeTargetSpec(target);
+    const norm = normalizeTargetSpec(specToSave);
     if (norm.mode === 'classes' && norm.classIds.length === 0) {
       showToast('Pilih minimal satu kelas penerima');
       return;
@@ -87,6 +90,7 @@ export const GuruFormMateriScreen: React.FC = () => {
       return;
     }
 
+    saveLastTargetSpec(norm);
     dbActions.saveMaterial({
       id: existingMat?.id,
       title,
@@ -99,14 +103,28 @@ export const GuruFormMateriScreen: React.FC = () => {
       classIds: norm.classIds,
       studentIds: norm.studentIds,
       attachments,
-      status,
+      status: publishStatus,
       aiAssisted,
       aiRunId,
     });
 
-    showToast(`Materi "${title}" berhasil ${existingMat ? 'diperbarui' : 'diterbitkan'}!`);
+    showToast(`Materi "${title}" berhasil ${existingMat ? 'diperbarui' : publishStatus === 'published' ? 'diterbitkan & dikirim ke kelas' : 'disimpan'}!`);
     navigate('/guru/materi');
   };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    saveMaterialWithSpec(target, status);
+  };
+
+  const quickLastTarget = loadLastTargetSpec(db.classes.map((c) => c.id));
+  const quickLastLabel = quickLastTarget?.classIds?.length
+    ? quickLastTarget.classIds
+        .map((cid) => db.classes.find((c) => c.id === cid)?.code || db.classes.find((c) => c.id === cid)?.name)
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(', ')
+    : '';
 
   return (
     <div className="space-y-4 sm:space-y-6 max-w-3xl pb-8 sm:pb-10">
@@ -215,6 +233,16 @@ export const GuruFormMateriScreen: React.FC = () => {
             <Button type="button" variant="secondary" onClick={() => navigate('/guru/materi')}>
               Batal
             </Button>
+            {quickLastTarget && quickLastTarget.classIds.length > 0 && (
+              <Button
+                type="button"
+                variant="soft"
+                icon="send"
+                onClick={() => saveMaterialWithSpec(quickLastTarget, 'published')}
+              >
+                Kirim ke kelas{quickLastLabel ? ` (${quickLastLabel})` : ''}
+              </Button>
+            )}
             <Button type="submit">
               {existingMat ? 'Simpan Perubahan' : 'Terbitkan Modul'}
             </Button>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { QuizAnswerValue, getQuestionKind } from '../../store/db';
 import { QuizQuestion } from '../../types';
+import { getSpeechTextForQuestion } from '../../utils/chineseAudio';
 import { RichText } from '../RichText';
 import { Button, Card, IconButton, Input } from '../ui';
 import { ListeningAudioPlayer } from './ListeningAudioPlayer';
@@ -14,9 +15,11 @@ interface ExamQuestionBodyProps {
   showPinyin: boolean;
   usedReplay: number;
   shuffledWordPool: string[];
+  audioStatus?: 'idle' | 'loading' | 'playing';
   onTogglePinyin: () => void;
   onOpenStrokeOrder: () => void;
   onPlayAudio: () => void;
+  onStopAudio?: () => void;
   onConsumeReplay?: () => void;
   onToggleFlag: () => void;
   onUpdateAnswer: (val: QuizAnswerValue) => void;
@@ -33,9 +36,11 @@ export const ExamQuestionBody: React.FC<ExamQuestionBodyProps> = ({
   showPinyin,
   usedReplay,
   shuffledWordPool,
+  audioStatus = 'idle',
   onTogglePinyin,
   onOpenStrokeOrder,
   onPlayAudio,
+  onStopAudio,
   onConsumeReplay,
   onToggleFlag,
   onUpdateAnswer,
@@ -43,10 +48,19 @@ export const ExamQuestionBody: React.FC<ExamQuestionBodyProps> = ({
   onNext,
 }) => {
   const [externalPlaySignal, setExternalPlaySignal] = useState(0);
+  const [listeningStatus, setListeningStatus] = useState<'idle' | 'loading' | 'playing'>('idle');
   const qKind = getQuestionKind(question);
   const currentArr: string[] = Array.isArray(answer) ? answer : [];
   const currentTyped: string = typeof answer === 'string' ? answer : '';
   const maxReplay = question.replayLimit ?? 0;
+  const examSpeechText = getSpeechTextForQuestion(question, 'exam');
+  const canShowExamAudioButton =
+    qKind === 'listening'
+      ? Boolean(examSpeechText || question.audioAttachment)
+      : Boolean(examSpeechText);
+
+  const effectiveAudioStatus = qKind === 'listening' ? listeningStatus : audioStatus;
+  const isLimitReached = maxReplay > 0 && usedReplay >= maxReplay && effectiveAudioStatus === 'idle';
 
   const usedCounts = new Map<string, number>();
   currentArr.forEach((w) => usedCounts.set(w, (usedCounts.get(w) || 0) + 1));
@@ -58,6 +72,18 @@ export const ExamQuestionBody: React.FC<ExamQuestionBodyProps> = ({
     }
     return { word: w, used: false };
   });
+
+  const handleListenButtonClick = () => {
+    if (qKind === 'listening') {
+      setExternalPlaySignal((s) => s + 1);
+      return;
+    }
+    if (effectiveAudioStatus === 'playing' && onStopAudio) {
+      onStopAudio();
+      return;
+    }
+    onPlayAudio();
+  };
 
   return (
     <Card padding="lg" className="space-y-5">
@@ -82,7 +108,36 @@ export const ExamQuestionBody: React.FC<ExamQuestionBodyProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {canShowExamAudioButton && (
+            <Button
+              size="sm"
+              variant={effectiveAudioStatus === 'playing' ? 'primary' : 'soft'}
+              icon={
+                effectiveAudioStatus === 'loading'
+                  ? 'progress_activity'
+                  : effectiveAudioStatus === 'playing'
+                  ? 'stop'
+                  : 'volume_up'
+              }
+              disabled={isLimitReached || effectiveAudioStatus === 'loading'}
+              onClick={handleListenButtonClick}
+              aria-label={
+                effectiveAudioStatus === 'playing'
+                  ? 'Berhenti memutar audio soal'
+                  : effectiveAudioStatus === 'loading'
+                  ? 'Memuat audio soal'
+                  : 'Dengarkan soal'
+              }
+            >
+              {effectiveAudioStatus === 'loading'
+                ? 'Memuat...'
+                : effectiveAudioStatus === 'playing'
+                ? 'Berhenti'
+                : 'Dengarkan soal'}
+            </Button>
+          )}
+
           <Button
             size="sm"
             variant={showPinyin ? 'secondary' : 'ghost'}
@@ -100,20 +155,6 @@ export const ExamQuestionBody: React.FC<ExamQuestionBodyProps> = ({
           />
 
           <IconButton
-            icon="volume_up"
-            label="Putar audio pelafalan"
-            size="sm"
-            variant="soft"
-            onClick={() => {
-              if (qKind === 'listening') {
-                setExternalPlaySignal((s) => s + 1);
-              } else {
-                onPlayAudio();
-              }
-            }}
-          />
-
-          <IconButton
             icon="flag"
             label="Tandai ragu-ragu"
             size="sm"
@@ -127,29 +168,24 @@ export const ExamQuestionBody: React.FC<ExamQuestionBodyProps> = ({
         <ListeningAudioPlayer
           questionKey={question.id || `q-${currentIndex}`}
           audioAttachment={question.audioAttachment}
-          ttsText={
-            question.ttsText ||
-            question.fullSentenceSpeech ||
-            question.sentenceChinese ||
-            question.stemHanzi ||
-            ''
-          }
+          ttsText={examSpeechText || ''}
           maxReplay={maxReplay}
           usedReplay={usedReplay}
           onConsumeReplay={onConsumeReplay}
           externalPlaySignal={externalPlaySignal}
+          onPlaybackStateChange={setListeningStatus}
         />
       )}
 
       <div className="space-y-2">
-        <div className="font-chinese font-semibold text-2xl sm:text-3xl text-ink leading-relaxed">
+        <div className="font-chinese font-semibold text-2xl sm:text-3xl text-ink leading-relaxed break-words">
           <RichText html={question.sentenceChinese || question.stemHanzi || ''} renderBlankSlot />
         </div>
         {showPinyin && qKind !== 'pinyin_type' && question.sentencePinyin && (
-          <p className="text-xs text-primary font-medium">{question.sentencePinyin}</p>
+          <p className="text-sm text-primary-dark font-medium leading-relaxed">{question.sentencePinyin}</p>
         )}
         {question.translation && (
-          <p className="text-xs text-ink-muted bg-canvas p-3 rounded-lg border border-line">
+          <p className="text-xs sm:text-sm text-ink-muted bg-canvas p-3 rounded-lg border border-line leading-relaxed">
             {question.translation}
           </p>
         )}
@@ -181,7 +217,7 @@ export const ExamQuestionBody: React.FC<ExamQuestionBodyProps> = ({
                     {String.fromCharCode(65 + idx)}
                   </span>
                   <div className="min-w-0">
-                    <span className="font-chinese font-semibold text-base block">{opt.text}</span>
+                    <span className="font-chinese font-semibold text-base sm:text-lg block">{opt.text}</span>
                     {showPinyin && opt.pinyin && (
                       <span className="text-xs text-ink-muted block font-sans">{opt.pinyin}</span>
                     )}
@@ -206,7 +242,7 @@ export const ExamQuestionBody: React.FC<ExamQuestionBodyProps> = ({
                 <button
                   type="button"
                   onClick={() => onUpdateAnswer([])}
-                  className="text-primary font-medium hover:underline cursor-pointer"
+                  className="text-primary font-medium hover:underline cursor-pointer min-h-[44px] px-2"
                 >
                   Reset
                 </button>
@@ -263,10 +299,10 @@ export const ExamQuestionBody: React.FC<ExamQuestionBodyProps> = ({
           <Input
             value={currentTyped}
             onChange={(e) => onUpdateAnswer(e.target.value)}
-            placeholder="Contoh: ni3 hao3 atau nihao atau nǐ hǎo"
+            placeholder="Contoh: ni3 hao3 atau nǐ hǎo"
           />
           <p className="text-xs text-ink-muted">
-            Boleh menulis dengan tanda nada (nǐ hǎo), angka nada (ni3 hao3), atau tanpa nada (ni hao).
+            Tulis dengan tanda nada (nǐ hǎo) atau angka nada 1–4 (ni3 hao3). Spasi bersifat opsional.
           </p>
         </div>
       )}

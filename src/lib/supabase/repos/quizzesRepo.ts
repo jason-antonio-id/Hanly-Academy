@@ -8,6 +8,7 @@ import type {
 } from '../../../store/types';
 import type { QuizQuestion } from '../../../types';
 import { getDbSnapshot, persistDb } from '../../../store/persistence';
+import { getAttemptVisibility } from '../../../store/selectors';
 import { withApplyingRemoteSync } from '../../sync/status';
 import { recordConflictNotice } from '../../sync/outboxIdb';
 import { normalizeUuidArray, toPgUuid } from './shared';
@@ -47,6 +48,7 @@ export async function fetchQuizzesAndAttempts(options: {
     { correct_index: number; accepted_answers: Json; explanation: string }
   >();
 
+  const simQuizIdByRowId = new Map<string, string>();
   if (quizIds.length > 0) {
     const { data: qRows } = await supabase
       .from('quiz_questions')
@@ -74,9 +76,15 @@ export async function fetchQuizzesAndAttempts(options: {
       const prompt = (qr.prompt_data && typeof qr.prompt_data === 'object'
         ? qr.prompt_data
         : {}) as Record<string, unknown>;
+      if (typeof prompt.simQuizId === 'string' && prompt.simQuizId.startsWith('sim-')) {
+        simQuizIdByRowId.set(qr.quiz_id, prompt.simQuizId);
+      }
       const key = options.role === 'guru' ? keysByQuestionId.get(qr.id) : undefined;
       const mappedQ: QuizQuestion = {
-        id: qr.id,
+        id:
+          typeof prompt.simOriginalId === 'string' && prompt.simOriginalId.startsWith('sim-')
+            ? prompt.simOriginalId
+            : qr.id,
         section: (qr.section as QuizQuestion['section']) || 'Membaca',
         type: String(prompt.type || 'Pilihan Ganda'),
         questionKind: (qr.question_kind as QuizQuestion['questionKind']) || 'multiple_choice',
@@ -112,7 +120,8 @@ export async function fetchQuizzesAndAttempts(options: {
             : undefined,
         explanation: key ? key.explanation : '',
       };
-      const arr = questionsByQuiz.get(qr.quiz_id) || [];
+      const resolvedQuizId = simQuizIdByRowId.get(qr.quiz_id) || qr.quiz_id;
+      const arr = questionsByQuiz.get(resolvedQuizId) || questionsByQuiz.get(qr.quiz_id) || [];
       arr.push(mappedQ);
       questionsByQuiz.set(qr.quiz_id, arr);
     }
@@ -120,11 +129,12 @@ export async function fetchQuizzesAndAttempts(options: {
 
   const updatedAtByKey: Record<string, string> = {};
   const quizzes: QuizEntity[] = quizRows.map((row) => {
-    updatedAtByKey[`quiz:${row.id}`] = row.updated_at;
+    const resolvedId = simQuizIdByRowId.get(row.id) || row.id;
+    updatedAtByKey[`quiz:${resolvedId}`] = row.updated_at;
     const mode: TargetSpec['mode'] =
       row.target_mode === 'classes' || row.target_mode === 'students' ? row.target_mode : 'all';
     return {
-      id: row.id,
+      id: resolvedId,
       title: row.title,
       hskLevel: row.hsk_level,
       description: row.description,
@@ -151,47 +161,156 @@ export async function fetchQuizzesAndAttempts(options: {
     };
   });
 
-  // Batch fetch attempts
-  let aQuery = supabase
-    .from('attempts')
-    .select('*')
-    .order('updated_at', { ascending: false })
-    .limit(200);
-  if (options.role === 'siswa') {
-    aQuery = aQuery.eq('student_id', options.userId);
-  } else if (quizIds.length > 0) {
-    aQuery = aQuery.in('quiz_id', quizIds);
-  }
+  // Batch fetch attempts (students read via release-gating RPC so unreleased scores/keys are never exposed)
+  const quizById = new Map(quizzes.map((q) => [toPgUuid(q.id), q]));
+  let attempts: AttemptEntity[] = [];
 
-  const { data: attemptRows } = await aQuery;
-  const attempts: AttemptEntity[] = (attemptRows || []).map((a) => {
-    updatedAtByKey[`attempt:${a.id}`] = a.updated_at;
-    return {
-      id: a.id,
-      quizId: a.quiz_id,
-      studentId: a.student_id,
-      startedAt: a.started_at,
-      deadlineAt: a.deadline_at,
-      submittedAt: a.submitted_at || undefined,
-      answers: (a.answers && typeof a.answers === 'object' ? a.answers : {}) as Record<
-        number,
-        QuizAnswerValue
-      >,
-      flagged: a.flagged || [],
-      timeSpentSec: a.time_spent_sec || 0,
-      score: a.score || 0,
-      percentage: a.percentage || 0,
-      originalScore: a.original_score ?? undefined,
-      originalPercentage: a.original_percentage ?? undefined,
-      questionOverrides: (a.question_overrides as unknown as AttemptEntity['questionOverrides']) ?? undefined,
-      manualAdjustment: (a.manual_adjustment as unknown as AttemptEntity['manualAdjustment']) ?? undefined,
-      sectionStats: (a.section_stats as unknown as AttemptEntity['sectionStats']) ?? undefined,
-      feedback: a.feedback ?? undefined,
-      releasedAt: a.released_at ?? undefined,
-      status: a.status,
-      dikerjakanOffline: a.offline,
-    };
-  });
+  if (options.role === 'siswa') {
+    const { data: safeRows, error: safeErr } = await supabase.rpc('get_student_attempts_safe', {
+      p_limit: 200,
+    });
+    if (!safeErr && Array.isArray(safeRows)) {
+      attempts = (safeRows as Array<Record<string, unknown>>).map((a) => {
+        const id = String(a.id || '');
+        const updatedAt = String(a.updated_at || '');
+        if (id && updatedAt) updatedAtByKey[`attempt:${id}`] = updatedAt;
+        const revealedKeysRaw = Array.isArray(a.revealed_keys)
+          ? (a.revealed_keys as AttemptEntity['revealedKeys'])
+          : undefined;
+        return {
+          id,
+          quizId: String(a.quiz_id || ''),
+          studentId: String(a.student_id || ''),
+          startedAt: String(a.started_at || ''),
+          deadlineAt: String(a.deadline_at || ''),
+          submittedAt: typeof a.submitted_at === 'string' ? a.submitted_at : undefined,
+          answers: (a.answers && typeof a.answers === 'object' ? a.answers : {}) as Record<
+            number,
+            QuizAnswerValue
+          >,
+          flagged: Array.isArray(a.flagged) ? (a.flagged as number[]) : [],
+          timeSpentSec: typeof a.time_spent_sec === 'number' ? a.time_spent_sec : 0,
+          score: typeof a.score === 'number' ? a.score : 0,
+          percentage: typeof a.percentage === 'number' ? a.percentage : 0,
+          originalScore: typeof a.original_score === 'number' ? a.original_score : undefined,
+          originalPercentage:
+            typeof a.original_percentage === 'number' ? a.original_percentage : undefined,
+          questionOverrides:
+            (a.question_overrides as unknown as AttemptEntity['questionOverrides']) ?? undefined,
+          manualAdjustment:
+            (a.manual_adjustment as unknown as AttemptEntity['manualAdjustment']) ?? undefined,
+          sectionStats: (a.section_stats as unknown as AttemptEntity['sectionStats']) ?? undefined,
+          feedback: typeof a.feedback === 'string' ? a.feedback : undefined,
+          releasedAt: typeof a.released_at === 'string' ? a.released_at : undefined,
+          status: (a.status as AttemptEntity['status']) || 'dikirim',
+          dikerjakanOffline: Boolean(a.offline),
+          revealedKeys:
+            revealedKeysRaw && revealedKeysRaw.length > 0 ? revealedKeysRaw : undefined,
+        };
+      });
+    } else {
+      const { data: attemptRows } = await supabase
+        .from('attempts')
+        .select('*')
+        .eq('student_id', options.userId)
+        .order('updated_at', { ascending: false })
+        .limit(200);
+      attempts = (attemptRows || []).map((a) => {
+        updatedAtByKey[`attempt:${a.id}`] = a.updated_at;
+        const quiz = quizById.get(a.quiz_id);
+        const mapped: AttemptEntity = {
+          id: a.id,
+          quizId: a.quiz_id,
+          studentId: a.student_id,
+          startedAt: a.started_at,
+          deadlineAt: a.deadline_at,
+          submittedAt: a.submitted_at || undefined,
+          answers: (a.answers && typeof a.answers === 'object' ? a.answers : {}) as Record<
+            number,
+            QuizAnswerValue
+          >,
+          flagged: a.flagged || [],
+          timeSpentSec: a.time_spent_sec || 0,
+          score: a.score || 0,
+          percentage: a.percentage || 0,
+          originalScore: a.original_score ?? undefined,
+          originalPercentage: a.original_percentage ?? undefined,
+          questionOverrides:
+            (a.question_overrides as unknown as AttemptEntity['questionOverrides']) ?? undefined,
+          manualAdjustment:
+            (a.manual_adjustment as unknown as AttemptEntity['manualAdjustment']) ?? undefined,
+          sectionStats: (a.section_stats as unknown as AttemptEntity['sectionStats']) ?? undefined,
+          feedback: a.feedback ?? undefined,
+          releasedAt: a.released_at ?? undefined,
+          status: a.status,
+          dikerjakanOffline: a.offline,
+        };
+        const vis = getAttemptVisibility(mapped, quiz);
+        if (!vis.canSeeScore) {
+          return {
+            ...mapped,
+            score: 0,
+            percentage: 0,
+            originalScore: undefined,
+            originalPercentage: undefined,
+            questionOverrides: undefined,
+            manualAdjustment: undefined,
+            sectionStats: undefined,
+            feedback: undefined,
+            releasedAt: undefined,
+          };
+        }
+        if (!vis.canSeeReview) {
+          return {
+            ...mapped,
+            questionOverrides: undefined,
+            sectionStats: undefined,
+          };
+        }
+        return mapped;
+      });
+    }
+  } else {
+    let aQuery = supabase
+      .from('attempts')
+      .select('*')
+      .order('updated_at', { ascending: false })
+      .limit(200);
+    if (quizIds.length > 0) {
+      aQuery = aQuery.in('quiz_id', quizIds);
+    }
+    const { data: attemptRows } = await aQuery;
+    attempts = (attemptRows || []).map((a) => {
+      updatedAtByKey[`attempt:${a.id}`] = a.updated_at;
+      return {
+        id: a.id,
+        quizId: a.quiz_id,
+        studentId: a.student_id,
+        startedAt: a.started_at,
+        deadlineAt: a.deadline_at,
+        submittedAt: a.submitted_at || undefined,
+        answers: (a.answers && typeof a.answers === 'object' ? a.answers : {}) as Record<
+          number,
+          QuizAnswerValue
+        >,
+        flagged: a.flagged || [],
+        timeSpentSec: a.time_spent_sec || 0,
+        score: a.score || 0,
+        percentage: a.percentage || 0,
+        originalScore: a.original_score ?? undefined,
+        originalPercentage: a.original_percentage ?? undefined,
+        questionOverrides:
+          (a.question_overrides as unknown as AttemptEntity['questionOverrides']) ?? undefined,
+        manualAdjustment:
+          (a.manual_adjustment as unknown as AttemptEntity['manualAdjustment']) ?? undefined,
+        sectionStats: (a.section_stats as unknown as AttemptEntity['sectionStats']) ?? undefined,
+        feedback: a.feedback ?? undefined,
+        releasedAt: a.released_at ?? undefined,
+        status: a.status,
+        dikerjakanOffline: a.offline,
+      };
+    });
+  }
 
   return { quizzes, attempts, updatedAtByKey };
 }
@@ -288,6 +407,8 @@ export async function upsertQuizToSupabase(
   const qInserts = (quiz.questions || []).map((q, idx) => {
     const qId = toPgUuid(q.id || `${quizId}-q-${idx}`);
     const promptData: Record<string, unknown> = {
+      ...(quiz.id.startsWith('sim-') && idx === 0 ? { simQuizId: quiz.id } : {}),
+      ...(q.id && q.id.startsWith('sim-') ? { simOriginalId: q.id } : {}),
       type: q.type,
       stemHanzi: q.stemHanzi,
       stemPinyin: q.stemPinyin,
@@ -341,24 +462,81 @@ export async function upsertQuizToSupabase(
     if (kiErr) throw new Error(kiErr.message);
   }
 
-  return upsertedQuiz?.updated_at || null;
+  // Touch updated_at AFTER questions and keys are written so Realtime subscribers always read complete quiz
+  const { data: finalized } = await supabase
+    .from('quizzes')
+    .update({ updated_at: new Date().toISOString() })
+    .eq('id', quizId)
+    .select('updated_at')
+    .maybeSingle();
+
+  return finalized?.updated_at || upsertedQuiz?.updated_at || null;
 }
 
 export async function softDeleteQuizInSupabase(quizId: string): Promise<void> {
   if (!supabase) return;
-  await supabase
+  const { error } = await supabase
     .from('quizzes')
     .update({ deleted_at: new Date().toISOString() })
     .eq('id', toPgUuid(quizId));
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteAllGuruQuizzesInSupabase(guruId: string): Promise<void> {
+  if (!supabase || !guruId) return;
+  const { data: quizzes, error: qFetchErr } = await supabase
+    .from('quizzes')
+    .select('id')
+    .eq('author_id', guruId);
+  if (qFetchErr) {
+    throw new Error(`Gagal membaca daftar kuis: ${qFetchErr.message}`);
+  }
+  const quizIds = (quizzes || []).map((q) => q.id);
+  if (quizIds.length > 0) {
+    const { error: attErr } = await supabase
+      .from('attempts')
+      .delete()
+      .in('quiz_id', quizIds);
+    if (attErr) {
+      throw new Error(`Gagal menghapus riwayat percobaan kuis: ${attErr.message}`);
+    }
+
+    const { error: keyErr } = await supabase
+      .from('quiz_question_keys')
+      .delete()
+      .in('quiz_id', quizIds);
+    if (keyErr) {
+      throw new Error(`Gagal menghapus kunci soal kuis: ${keyErr.message}`);
+    }
+
+    const { error: qqErr } = await supabase
+      .from('quiz_questions')
+      .delete()
+      .in('quiz_id', quizIds);
+    if (qqErr) {
+      throw new Error(`Gagal menghapus butir soal kuis: ${qqErr.message}`);
+    }
+  }
+
+  const { error: qDelErr } = await supabase.from('quizzes').delete().eq('author_id', guruId);
+  if (qDelErr) {
+    throw new Error(`Gagal menghapus kuis: ${qDelErr.message}`);
+  }
 }
 
 export interface SubmitAttemptRpcResult {
   attemptId: string;
-  score: number;
-  total: number;
-  percentage: number;
-  status: 'dinilai';
-  keys: Array<{ index: number; correctIndex: number; explanation: string }>;
+  score: number | null;
+  total: number | null;
+  percentage: number | null;
+  status: 'dikirim' | 'dinilai';
+  releasedAt?: string | null;
+  keys: Array<{
+    index: number;
+    correctIndex: number;
+    explanation: string;
+    acceptedAnswers?: string[];
+  }>;
 }
 
 export async function submitQuizAttemptToSupabase(params: {
@@ -383,6 +561,7 @@ export async function submitQuizAttemptToSupabase(params: {
   }
 
   const res = data as unknown as SubmitAttemptRpcResult;
+  const isGradedAndVisible = res.status === 'dinilai' && typeof res.score === 'number' && typeof res.percentage === 'number';
   withApplyingRemoteSync(() => {
     const db = getDbSnapshot();
     const updatedAttempts = db.attempts.map((a) =>
@@ -390,13 +569,14 @@ export async function submitQuizAttemptToSupabase(params: {
         ? {
             ...a,
             id: res.attemptId || a.id,
-            score: res.score,
-            percentage: res.percentage,
-            originalScore: res.score,
-            originalPercentage: res.percentage,
-            status: 'dinilai' as const,
+            score: isGradedAndVisible ? (res.score as number) : 0,
+            percentage: isGradedAndVisible ? (res.percentage as number) : 0,
+            originalScore: isGradedAndVisible ? (res.score as number) : undefined,
+            originalPercentage: isGradedAndVisible ? (res.percentage as number) : undefined,
+            status: res.status || ('dikirim' as const),
+            releasedAt: res.releasedAt ?? (isGradedAndVisible ? new Date().toISOString() : undefined),
             submittedAt: a.submittedAt || new Date().toISOString(),
-            revealedKeys: Array.isArray(res.keys) ? res.keys : a.revealedKeys,
+            revealedKeys: Array.isArray(res.keys) && res.keys.length > 0 ? res.keys : undefined,
           }
         : a
     );

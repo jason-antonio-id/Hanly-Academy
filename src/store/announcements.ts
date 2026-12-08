@@ -4,6 +4,7 @@ import { normalizeTargetSpec } from './selectors';
 import { buildAudienceFromTarget } from './notifications';
 import { nowDateTimeStr } from '../lib/date';
 import { createUniqueId } from '../lib/id';
+import { clearTombstone, markTombstone } from '../lib/supabase/repos/syncTombstones';
 
 export function saveAnnouncement(
   annData: Omit<AnnouncementEntity, 'id' | 'createdAt'> & { id?: string }
@@ -64,12 +65,20 @@ export function saveAnnouncement(
     });
   }
 
+  clearTombstone('announcement', saved.id);
   persistDb({ ...db, announcements, notifications });
   return saved;
 }
 
 export function deleteAnnouncement(annId: string) {
+  markTombstone('announcement', annId);
   const db = getDbSnapshot();
+  const removedNotifs = db.notifications.filter(
+    (n) => (n.relatedType === 'announcement' && n.relatedId === annId) || n.id === `notif-${annId}`
+  );
+  for (const n of removedNotifs) {
+    markTombstone('notification', n.id);
+  }
   const announcements = db.announcements.filter((a) => a.id !== annId);
   const notifications = db.notifications.filter(
     (n) => !(n.relatedType === 'announcement' && n.relatedId === annId) && n.id !== `notif-${annId}`

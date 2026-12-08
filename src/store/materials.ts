@@ -4,6 +4,7 @@ import { normalizeTargetSpec } from './selectors';
 import { buildAudienceFromTarget } from './notifications';
 import { nowDateTimeStr } from '../lib/date';
 import { createUniqueId } from '../lib/id';
+import { clearTombstone, markTombstone } from '../lib/supabase/repos/syncTombstones';
 
 export function saveMaterial(
   matData: Omit<MaterialEntity, 'id' | 'views' | 'likes' | 'createdAt'> & { id?: string }
@@ -59,9 +60,9 @@ export function saveMaterial(
         { label: 'Lampiran', value: `${saved.attachments?.length || 0} berkas` },
       ],
       attachments: saved.attachments || [],
-      actions: [{ label: 'Buka Materi', link: '/siswa/materi' }],
+      actions: [{ label: 'Buka Materi', link: `/siswa/materi?buka=${encodeURIComponent(saved.id)}` }],
       type: 'materi',
-      link: '/siswa/materi',
+      link: `/siswa/materi?buka=${encodeURIComponent(saved.id)}`,
       relatedType: 'material',
       relatedId: saved.id,
       createdAt: nowDateTimeStr(),
@@ -69,11 +70,13 @@ export function saveMaterial(
     });
   }
 
+  clearTombstone('material', saved.id);
   persistDb({ ...db, materials, notifications });
   return saved;
 }
 
 export function deleteMaterial(materialId: string) {
+  markTombstone('material', materialId);
   const db = getDbSnapshot();
   const materials = db.materials.filter((m) => m.id !== materialId);
   persistDb({ ...db, materials });

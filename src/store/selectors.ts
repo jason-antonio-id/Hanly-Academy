@@ -351,6 +351,39 @@ export function getStudentAttendanceStats(
   return { hadir, izin, alpa, belum, totalMarked: counted, percentage };
 }
 
+export interface AttemptVisibility {
+  canSeeScore: boolean;
+  canSeeReview: boolean;
+}
+
+export function getAttemptVisibility(
+  attempt: Pick<AttemptEntity, 'status' | 'releasedAt'> | null | undefined,
+  quiz: Pick<QuizEntity, 'showAnswersAfter'> | null | undefined
+): AttemptVisibility {
+  if (!attempt || attempt.status === 'berjalan') {
+    return { canSeeScore: false, canSeeReview: false };
+  }
+
+  const mode = quiz?.showAnswersAfter ?? 'immediately';
+  if (mode === 'immediately') {
+    return { canSeeScore: true, canSeeReview: true };
+  }
+
+  if (mode === 'after-grading') {
+    const isReleased = attempt.status === 'dinilai' && Boolean(attempt.releasedAt);
+    return {
+      canSeeScore: isReleased,
+      canSeeReview: isReleased,
+    };
+  }
+
+  // mode === 'never': student never sees answer keys/review; score is visible once graded/submitted
+  return {
+    canSeeScore: true,
+    canSeeReview: false,
+  };
+}
+
 export type {
   ClassSessionInfo,
   RoomSessionResolution,

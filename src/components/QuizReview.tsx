@@ -5,26 +5,33 @@ import {
   computeQuizScore,
   FlashcardType,
   formatStudentAnswerLabel,
+  getAttemptVisibility,
   getQuestionCorrectLabel,
   getQuestionKind,
+  getQuizUnapprovedAiQuestions,
   GradeAttemptOptions,
   isQuestionAnswerCorrect,
   MessageQuestionContext,
   QuestionGradeOverride,
-  QuizAnswerValue,
   QuizEntity,
   StudentEntity,
   useDb,
 } from '../store/db';
 import { showToast } from '../utils/toast';
+import { getSpeechTextForQuestion, speakChineseText } from '../utils/chineseAudio';
 import { ListeningAudioPlayer } from './exam/ListeningAudioPlayer';
 import { QuizReviewHero } from './quiz/QuizReviewHero';
 import { QuizReviewSaveModal } from './quiz/QuizReviewSaveModal';
 import { TeacherGradeEditor } from './quiz/TeacherGradeEditor';
-import { Badge, Button, Card, Sheet } from './ui';
+import { Badge, Button, Card } from './ui';
 import { ScrollChips } from './mobile/ActionBars';
 import { XiaoBaoFab } from './ai/XiaoBaoFab';
-import { getRawAnswer, isAnswerPresent, resolveReviewQuestions } from './quiz/quizReviewHelpers';
+import {
+  getRawAnswer,
+  isAnswerPresent,
+  isQuestionKeyReady,
+  resolveReviewQuestions,
+} from './quiz/quizReviewHelpers';
 
 interface QuizReviewProps {
   quiz: QuizEntity;
@@ -32,7 +39,7 @@ interface QuizReviewProps {
   student?: StudentEntity;
   userRole: 'siswa' | 'guru';
   onBack?: () => void;
-  onGradeSubmit?: (feedback: string, options?: GradeAttemptOptions) => void;
+  onGradeSubmit?: (feedback: string, options?: GradeAttemptOptions, releaseToStudent?: boolean) => void;
 }
 
 export const QuizReview: React.FC<QuizReviewProps> = ({
@@ -57,22 +64,36 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
   );
   const [adjustmentReason, setAdjustmentReason] = useState(attempt.manualAdjustment?.reason || '');
   const [saveFlashcardType, setSaveFlashcardType] = useState<FlashcardType | null>(null);
-  const [showPaletteSheet, setShowPaletteSheet] = useState(false);
 
-  // Sync draft state whenever attempt updates (cross-tab sync or saving without closing sheet)
   useEffect(() => {
     setFeedbackInput(attempt.feedback || '');
     setDraftScore(attempt.score);
     setDraftPercentage(attempt.percentage);
     setDraftOverrides(attempt.questionOverrides || {});
     setAdjustmentReason(attempt.manualAdjustment?.reason || '');
-  }, [attempt.id, attempt.feedback, attempt.score, attempt.percentage, attempt.questionOverrides, attempt.manualAdjustment]);
+  }, [
+    attempt.id,
+    attempt.feedback,
+    attempt.score,
+    attempt.percentage,
+    attempt.questionOverrides,
+    attempt.manualAdjustment,
+  ]);
+
+  const visibility =
+    userRole === 'guru'
+      ? { canSeeScore: true, canSeeReview: true }
+      : getAttemptVisibility(attempt, quiz);
 
   const questions = useMemo(
     () => resolveReviewQuestions(quiz.questions || [], userRole, attempt.revealedKeys),
     [quiz.questions, userRole, attempt.revealedKeys]
   );
   const totalQuestions = questions.length;
+  const unapprovedDraftCount = useMemo(
+    () => (userRole === 'guru' ? getQuizUnapprovedAiQuestions(quiz.questions || []).length : 0),
+    [quiz.questions, userRole]
+  );
 
   const autoResult = useMemo(
     () => computeQuizScore({ questions }, attempt.answers || {}),
@@ -94,6 +115,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
     return getAutoCorrect(idx);
   };
 
+  const autoCorrectCount = questions.filter((_, idx) => getAutoCorrect(idx)).length;
   const correctCount = questions.filter((_, idx) => getIsQuestionCorrect(idx)).length;
   const wrongCount = totalQuestions - correctCount;
 
@@ -125,7 +147,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
       nextMap[qIdx] = { isCorrect: nextCorrect };
     }
     setDraftOverrides(nextMap);
-    const recalc = computeQuizScore(quiz, attempt.answers || {}, nextMap);
+    const recalc = computeQuizScore({ questions }, attempt.answers || {}, nextMap);
     setDraftScore(recalc.score);
     setDraftPercentage(recalc.percentage);
   };
@@ -135,10 +157,10 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
     setDraftScore(autoResult.score);
     setDraftPercentage(autoResult.percentage);
     setAdjustmentReason('');
-    showToast('Nilai draf dikembalikan ke hitungan otomatis sistem. Klik Simpan & Rilis Nilai.');
+    showToast('Nilai draf dikembalikan ke hitungan otomatis sistem.');
   };
 
-  const handleCommitGrade = () => {
+  const handleCommitGrade = (releaseToStudent: boolean) => {
     if (!onGradeSubmit) return;
     const shouldReset =
       overrideCount === 0 &&
@@ -146,35 +168,35 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
       draftPercentage === autoResult.percentage &&
       !adjustmentReason.trim();
 
-    onGradeSubmit(feedbackInput || `Sudah diperiksa oleh ${teacherName}`, {
-      score: draftScore,
-      percentage: draftPercentage,
-      questionOverrides: draftOverrides,
-      adjustmentReason: adjustmentReason.trim() || undefined,
-      resetToAuto: shouldReset,
-    });
+    onGradeSubmit(
+      feedbackInput || `Sudah diperiksa oleh ${teacherName}`,
+      {
+        score: draftScore,
+        percentage: draftPercentage,
+        questionOverrides: draftOverrides,
+        adjustmentReason: adjustmentReason.trim() || undefined,
+        resetToAuto: shouldReset,
+      },
+      releaseToStudent
+    );
   };
 
   const handlePlayAudio = (ttsText: string) => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(ttsText);
-      utterance.lang = 'zh-CN';
-      utterance.rate = 0.9;
-      window.speechSynthesis.speak(utterance);
-    } else {
-      showToast('Browser tidak mendukung pemutaran suara.');
-    }
+    void speakChineseText(ttsText, { rate: 0.9 });
   };
 
-  const currentQ = questions[activeQuestionIdx] || questions[0];
-  const currentUserAnswer = getRawAnswer(attempt.answers, activeQuestionIdx);
+  const safeIdx = totalQuestions > 0 ? Math.min(activeQuestionIdx, totalQuestions - 1) : 0;
+  const currentQ = questions[safeIdx];
+  const currentUserAnswer = getRawAnswer(attempt.answers, safeIdx);
   const hasAnswered = isAnswerPresent(currentUserAnswer);
-  const isCurrentCorrect = currentQ ? getIsQuestionCorrect(activeQuestionIdx) : false;
-  const isCurrentOverridden = Boolean(activeOverrides?.[activeQuestionIdx]);
+  const keyReady =
+    userRole === 'guru' || isQuestionKeyReady(currentQ, safeIdx, attempt.revealedKeys);
+  const isCurrentCorrect = currentQ && keyReady ? getIsQuestionCorrect(safeIdx) : false;
+  const isCurrentOverridden = Boolean(activeOverrides?.[safeIdx]);
   const currentPoints = currentQ?.points ?? 10;
   const qKind = currentQ ? getQuestionKind(currentQ) : 'multiple_choice';
-  const correctIndex = Number(currentQ?.correctIndex ?? 0);
+  const correctIndex = Number(currentQ?.correctIndex ?? -1);
+  const reviewSpeechText = currentQ ? getSpeechTextForQuestion(currentQ, 'review') : null;
 
   const previewAttempt: AttemptEntity =
     userRole === 'guru'
@@ -191,7 +213,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
     const draftQuestionContext: MessageQuestionContext = {
       quizId: quiz.id,
       quizTitle: quiz.title,
-      questionNumber: activeQuestionIdx + 1,
+      questionNumber: safeIdx + 1,
       sentenceChinese: currentQ.sentenceChinese || currentQ.stemHanzi || '',
       sentencePinyin: currentQ.sentencePinyin || '',
       translation: currentQ.translation || '',
@@ -203,56 +225,33 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
     navigate('/siswa/chat', { state: { draftQuestionContext } });
   };
 
-  const renderPaletteGrid = (closeSheetOnSelect = false) => (
-    <div className="grid grid-cols-5 gap-2">
-      {questions.map((_, qIdx) => {
-        const isSelected = activeQuestionIdx === qIdx;
-        const isCorrect = getIsQuestionCorrect(qIdx);
-        const isAnswered = isAnswerPresent(getRawAnswer(attempt.answers, qIdx));
-        const isFlagged = attempt.flagged?.includes(qIdx);
-        const isFilteredOut =
-          (filterMode === 'benar' && !isCorrect) ||
-          (filterMode === 'salah' && isCorrect) ||
-          (filterMode === 'ragu' && !isFlagged);
-
-        let cellColor = 'bg-canvas text-ink border-line';
-        if (isCorrect) cellColor = 'bg-success-soft text-success border-success-border font-semibold';
-        else if (isAnswered) cellColor = 'bg-primary-soft text-primary-dark border-primary-border font-semibold';
-
-        if (isSelected) cellColor += ' ring-2 ring-primary';
-        if (isFilteredOut) cellColor += ' opacity-35';
-
-        return (
-          <button
-            key={qIdx}
-            type="button"
-            onClick={() => {
-              setActiveQuestionIdx(qIdx);
-              if (closeSheetOnSelect) setShowPaletteSheet(false);
-            }}
-            className={`min-h-[44px] rounded-lg border flex flex-col items-center justify-center text-xs transition-all relative cursor-pointer tap-press ${cellColor}`}
-          >
-            <span>{qIdx + 1}</span>
-            {isFlagged && (
-              <span className="w-1.5 h-1.5 rounded-full bg-warning absolute top-1 right-1" />
-            )}
-          </button>
-        );
-      })}
-    </div>
-  );
-
   const kindLabel =
     qKind === 'arrange_words'
       ? 'Susun Kalimat'
       : qKind === 'pinyin_type'
       ? 'Ketik Pinyin'
       : qKind === 'listening'
-      ? 'Menyimak (Listening)'
+      ? 'Menyimak'
       : currentQ?.type || 'Pilihan Ganda';
 
+  const statusTone = !keyReady
+    ? 'warning'
+    : isCurrentCorrect
+    ? 'success'
+    : hasAnswered
+    ? 'danger'
+    : 'warning';
+
+  const statusText = !keyReady
+    ? 'Menunggu penilaian'
+    : isCurrentCorrect
+    ? `Benar (+${currentPoints})`
+    : hasAnswered
+    ? 'Salah (0 Poin)'
+    : 'Kosong (0 Poin)';
+
   return (
-    <div className="space-y-5">
+    <div className={`space-y-5 min-w-0 ${userRole === 'guru' && onGradeSubmit ? 'pb-24 sm:pb-0' : ''}`}>
       {onBack && (
         <Button variant="ghost" size="sm" icon="arrow_back" onClick={onBack}>
           Kembali ke Riwayat
@@ -268,10 +267,14 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
           maxPoints={maxPoints}
           autoScore={autoResult.score}
           autoPercentage={autoResult.percentage}
+          autoCorrectCount={autoCorrectCount}
+          totalQuestions={totalQuestions}
           overrideCount={overrideCount}
           isManuallyModified={isManuallyModified}
           adjustmentReason={adjustmentReason}
           feedback={feedbackInput}
+          showAnswersAfter={quiz.showAnswersAfter}
+          releasedAt={attempt.releasedAt}
           onChangeScore={handleScoreEdit}
           onChangePercentage={handlePercentageEdit}
           onChangeReason={setAdjustmentReason}
@@ -281,284 +284,379 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
         />
       )}
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <ScrollChips
-          value={filterMode}
-          onChange={(v) => setFilterMode(v as typeof filterMode)}
-          items={[
-            { id: 'semua', label: 'Semua', count: totalQuestions },
-            { id: 'benar', label: 'Benar', count: correctCount },
-            { id: 'salah', label: 'Salah', count: wrongCount },
-            { id: 'ragu', label: 'Ragu', count: attempt.flagged?.length || 0 },
-          ]}
-        />
-
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-ink-muted tabular-nums">
-            Soal {activeQuestionIdx + 1} dari {totalQuestions}
-          </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            icon="grid_view"
-            className="lg:hidden"
-            onClick={() => setShowPaletteSheet(true)}
-          >
-            Pilih Nomor
-          </Button>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2 space-y-4">
-          {currentQ && (
-            <Card padding="lg" className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="w-8 h-8 rounded-lg bg-primary text-white flex items-center justify-center font-semibold text-xs tabular-nums">
-                    {activeQuestionIdx + 1}
-                  </span>
-                  <span className="text-xs font-medium text-ink-muted">{kindLabel}</span>
-                  <Badge tone={isCurrentCorrect ? 'success' : hasAnswered ? 'danger' : 'warning'}>
-                    {isCurrentCorrect
-                      ? `Benar (+${currentPoints})`
-                      : hasAnswered
-                      ? 'Salah (0 Poin)'
-                      : 'Kosong (0 Poin)'}
-                  </Badge>
-                  {isCurrentOverridden && <Badge tone="primary">Koreksi Guru</Badge>}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {qKind !== 'listening' && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon="volume_up"
-                      onClick={() =>
-                        handlePlayAudio(
-                          currentQ.fullSentenceSpeech || currentQ.sentenceChinese || currentQ.stemHanzi || ''
-                        )
-                      }
-                    >
-                      Audio
-                    </Button>
-                  )}
-
-                  {userRole === 'siswa' && (
-                    <>
-                      <Button size="sm" variant="secondary" icon="bookmark_add" onClick={() => setSaveFlashcardType('kosakata')}>
-                        Kata Sulit
-                      </Button>
-                      <Button size="sm" variant="secondary" icon="quiz" onClick={() => setSaveFlashcardType('soal')}>
-                        Simpan Soal
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {(qKind === 'listening' || currentQ.audioAttachment) && (
-                <ListeningAudioPlayer
-                  questionKey={`review-${attempt.id}-${activeQuestionIdx}`}
-                  audioAttachment={currentQ.audioAttachment}
-                  ttsText={
-                    currentQ.ttsText ||
-                    currentQ.fullSentenceSpeech ||
-                    currentQ.sentenceChinese ||
-                    currentQ.stemHanzi ||
-                    ''
-                  }
-                  title={currentQ.audioAttachment?.name || 'Audio Soal Menyimak'}
-                />
-              )}
-
-              <div className="space-y-2">
-                <p className="font-chinese font-semibold text-2xl text-ink leading-relaxed">
-                  {currentQ.sentenceChinese || currentQ.stemHanzi}
-                </p>
-                {currentQ.sentencePinyin && (
-                  <p className="text-xs text-primary font-medium">{currentQ.sentencePinyin}</p>
-                )}
-                {currentQ.translation && (
-                  <p className="text-xs text-ink-muted bg-canvas p-3 rounded-lg border border-line">
-                    {currentQ.translation}
-                  </p>
-                )}
-              </div>
-
-              <div
-                className={`p-4 rounded-xl border space-y-2 text-xs ${
-                  isCurrentCorrect
-                    ? 'bg-success-soft border-success-border text-ink'
-                    : hasAnswered
-                    ? 'bg-danger-soft border-danger-border text-ink'
-                    : 'bg-warning-soft border-warning-border text-ink'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="font-semibold">
-                    {isCurrentCorrect
-                      ? `Jawaban Benar (+${currentPoints} Poin)`
-                      : hasAnswered
-                      ? 'Jawaban Salah (0 Poin)'
-                      : 'Belum Dijawab (0 Poin)'}
-                  </p>
-
-                  {userRole === 'guru' && onGradeSubmit && (
-                    <Button
-                      size="sm"
-                      variant={isCurrentCorrect ? 'secondary' : 'primary'}
-                      icon={isCurrentCorrect ? 'close' : 'check'}
-                      onClick={() => handleToggleQuestionOverride(activeQuestionIdx)}
-                    >
-                      {isCurrentCorrect ? 'Tandai Salah (0 Poin)' : `Tandai Benar (+${currentPoints} Poin)`}
-                    </Button>
-                  )}
-                </div>
-                <p className="text-ink-muted">
-                  Jawaban Siswa:{' '}
-                  <span className="font-medium text-ink">
-                    {formatStudentAnswerLabel(currentQ, currentUserAnswer)}
-                  </span>
-                </p>
-                <p className="text-ink-muted">
-                  Kunci Resmi:{' '}
-                  <span className="font-medium text-success">
-                    {getQuestionCorrectLabel(currentQ)}
-                  </span>
-                </p>
-              </div>
-
-              {(qKind === 'multiple_choice' || qKind === 'listening') && currentQ.options.length > 0 && (
-                <div className="space-y-2">
-                  {currentQ.options.map((opt, optIdx) => {
-                    const isUserChoice = hasAnswered && currentUserAnswer === optIdx;
-                    const isCorrectAnswer = optIdx === correctIndex;
-                    let optBg = 'bg-canvas border-line text-ink';
-                    if (isCorrectAnswer) {
-                      optBg = 'bg-success-soft border-success-border text-ink';
-                    } else if (isUserChoice) {
-                      optBg = 'bg-danger-soft border-danger-border text-ink';
-                    }
-
-                    return (
-                      <div
-                        key={optIdx}
-                        className={`p-3.5 rounded-xl border flex items-center justify-between text-xs gap-2 ${optBg}`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className={`w-7 h-7 rounded-lg flex items-center justify-center font-semibold text-xs shrink-0 ${
-                              isCorrectAnswer
-                                ? 'bg-success text-white'
-                                : isUserChoice
-                                ? 'bg-danger text-white'
-                                : 'bg-surface border border-line text-ink'
-                            }`}
-                          >
-                            {String.fromCharCode(65 + optIdx)}
-                          </span>
-                          <div className="min-w-0">
-                            <span className="font-semibold text-sm font-chinese block">{opt.text}</span>
-                            {opt.pinyin && <span className="text-xs text-ink-muted block">{opt.pinyin}</span>}
-                          </div>
-                        </div>
-
-                        <div className="shrink-0">
-                          {isUserChoice && isCorrectAnswer && <Badge tone="success">Pilihan Tepat</Badge>}
-                          {isUserChoice && !isCorrectAnswer && <Badge tone="danger">Pilihan Siswa</Badge>}
-                          {isCorrectAnswer && !isUserChoice && <Badge tone="success">Kunci Resmi</Badge>}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="p-4 rounded-xl bg-canvas border border-line space-y-1.5">
-                <div className="flex items-center gap-1.5 text-primary font-medium text-xs">
-                  <span className="material-symbols-outlined text-[16px]">school</span>
-                  <span>Pembahasan {teacherName}</span>
-                </div>
-                <p className="text-sm text-ink leading-relaxed">{currentQ.explanation}</p>
-              </div>
-
-              <div className="flex items-center justify-between gap-3 pt-3 border-t border-line">
-                <Button
-                  variant="secondary"
-                  disabled={activeQuestionIdx === 0}
-                  onClick={() => setActiveQuestionIdx(Math.max(0, activeQuestionIdx - 1))}
-                >
-                  Sebelumnya
-                </Button>
-                <Button
-                  disabled={activeQuestionIdx === totalQuestions - 1}
-                  onClick={() => setActiveQuestionIdx(Math.min(totalQuestions - 1, activeQuestionIdx + 1))}
-                >
-                  Berikutnya
-                </Button>
-              </div>
-            </Card>
-          )}
-        </div>
-
-        <div className="space-y-4">
-          <Card padding="md" className="hidden lg:block space-y-3">
-            <div className="flex items-center justify-between">
-              <h4 className="text-sm font-semibold text-ink">Palet Nomor Soal</h4>
-              <span className="text-xs text-ink-muted tabular-nums">
-                {correctCount} Benar · {wrongCount} Salah
+      {userRole === 'siswa' && !visibility.canSeeReview ? (
+        <Card padding="lg" className="space-y-3">
+          <div className="flex items-start gap-3">
+            <span className="material-symbols-outlined text-[22px] text-primary shrink-0 mt-0.5">
+              {!visibility.canSeeScore ? 'hourglass_top' : 'visibility_off'}
+            </span>
+            <div className="space-y-1 min-w-0">
+              <h3 className="text-base font-semibold text-ink">
+                {!visibility.canSeeScore
+                  ? 'Menunggu Penilaian Guru'
+                  : 'Pembahasan Tidak Ditampilkan'}
+              </h3>
+              <p className="text-sm text-ink-muted leading-relaxed">
+                {!visibility.canSeeScore
+                  ? 'Lembar jawaban Anda sudah tersimpan. Nilai dan kunci jawaban akan muncul setelah guru merilis hasil evaluasi.'
+                  : 'Pengajar mengatur kuis ini agar tidak menampilkan pembahasan maupun kunci jawaban setelah pengerjaan.'}
+              </p>
+            </div>
+          </div>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="lg:col-span-8 min-w-0 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0">
+              <ScrollChips
+                value={filterMode}
+                onChange={(v) => setFilterMode(v as typeof filterMode)}
+                items={[
+                  { id: 'semua', label: 'Semua', count: totalQuestions },
+                  { id: 'benar', label: 'Benar', count: correctCount },
+                  { id: 'salah', label: 'Salah', count: wrongCount },
+                  { id: 'ragu', label: 'Ragu', count: attempt.flagged?.length || 0 },
+                ]}
+              />
+              <span className="text-xs text-ink-muted tabular-nums shrink-0">
+                Soal {safeIdx + 1} dari {totalQuestions}
               </span>
             </div>
-            {renderPaletteGrid(false)}
-          </Card>
 
-          <Card padding="md" className="space-y-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-primary-soft text-primary border border-primary-border flex items-center justify-center font-semibold text-base shrink-0">
-                {teacherName.slice(0, 1).toUpperCase()}
-              </div>
-              <div>
-                <h4 className="text-sm font-semibold text-ink">{teacherName}</h4>
-                <p className="text-xs text-primary">{teacherRole}</p>
-              </div>
-            </div>
+            {totalQuestions > 0 && (
+              <div
+                aria-label="Navigasi nomor soal"
+                className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar min-w-0"
+              >
+                {questions.map((q, qIdx) => {
+                  const isSelected = safeIdx === qIdx;
+                  const qKeyReady =
+                    userRole === 'guru' || isQuestionKeyReady(q, qIdx, attempt.revealedKeys);
+                  const isCorrect = qKeyReady ? getIsQuestionCorrect(qIdx) : false;
+                  const isAnswered = isAnswerPresent(getRawAnswer(attempt.answers, qIdx));
+                  const isFlagged = attempt.flagged?.includes(qIdx);
+                  const isFilteredOut =
+                    (filterMode === 'benar' && (!qKeyReady || !isCorrect)) ||
+                    (filterMode === 'salah' && (!qKeyReady || isCorrect)) ||
+                    (filterMode === 'ragu' && !isFlagged);
 
-            {userRole === 'siswa' && (
-              <div className="space-y-2 pt-2 border-t border-line">
-                <p className="text-xs text-ink-muted">
-                  Masih bingung dengan Soal #{activeQuestionIdx + 1}? Kirim kartu soal ini ke Chat Laoshi.
+                  let pillTone = 'bg-surface text-ink border-line hover:border-line-strong';
+                  if (!qKeyReady) {
+                    pillTone = 'bg-warning-soft text-warning border-warning-border';
+                  } else if (isCorrect) {
+                    pillTone = 'bg-success-soft text-success border-success-border font-semibold';
+                  } else if (isAnswered) {
+                    pillTone = 'bg-danger-soft text-danger border-danger-border font-semibold';
+                  }
+
+                  return (
+                    <button
+                      key={q.id || qIdx}
+                      type="button"
+                      onClick={() => setActiveQuestionIdx(qIdx)}
+                      className={`relative shrink-0 min-w-[40px] h-10 px-2.5 rounded-lg border text-xs flex items-center justify-center transition-all cursor-pointer tap-press tabular-nums ${pillTone} ${
+                        isSelected ? 'ring-2 ring-primary' : ''
+                      } ${isFilteredOut ? 'opacity-35' : ''}`}
+                    >
+                      <span>{qIdx + 1}</span>
+                      {isFlagged && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-warning absolute top-1 right-1" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {unapprovedDraftCount > 0 && userRole === 'guru' && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-canvas border border-line text-xs text-ink-muted">
+                Catatan: {unapprovedDraftCount} soal draf AI tidak dimasukkan ke daftar penilaian ini.
+              </div>
+            )}
+
+            {currentQ && (
+              <Card padding="lg" className="space-y-4 sm:space-y-5 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="w-8 h-8 rounded-lg bg-primary text-white flex items-center justify-center font-semibold text-xs tabular-nums shrink-0">
+                      {safeIdx + 1}
+                    </span>
+                    <span className="text-xs font-medium text-ink-muted">{kindLabel}</span>
+                    <Badge tone={statusTone}>{statusText}</Badge>
+                    {isCurrentOverridden && <Badge tone="primary">Koreksi Guru</Badge>}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {qKind !== 'listening' && reviewSpeechText && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon="volume_up"
+                        onClick={() => handlePlayAudio(reviewSpeechText)}
+                      >
+                        Audio
+                      </Button>
+                    )}
+
+                    {userRole === 'siswa' && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon="bookmark_add"
+                          onClick={() => setSaveFlashcardType('kosakata')}
+                        >
+                          Kata Sulit
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon="quiz"
+                          onClick={() => setSaveFlashcardType('soal')}
+                        >
+                          Simpan Soal
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {(qKind === 'listening' || currentQ.audioAttachment) && (
+                  <ListeningAudioPlayer
+                    questionKey={`review-${attempt.id}-${safeIdx}`}
+                    audioAttachment={currentQ.audioAttachment}
+                    ttsText={reviewSpeechText || ''}
+                    title={currentQ.audioAttachment?.name || 'Audio Soal Menyimak'}
+                  />
+                )}
+
+                <div className="space-y-2 min-w-0">
+                  <p className="font-chinese font-semibold text-xl sm:text-2xl text-ink leading-relaxed break-words">
+                    {currentQ.sentenceChinese || currentQ.stemHanzi}
+                  </p>
+                  {currentQ.sentencePinyin && (
+                    <p className="text-xs text-primary font-medium break-words">
+                      {currentQ.sentencePinyin}
+                    </p>
+                  )}
+                  {currentQ.translation && (
+                    <p className="text-xs text-ink-muted bg-canvas p-3 rounded-lg border border-line break-words">
+                      {currentQ.translation}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-ink-muted">Perbandingan Jawaban</span>
+
+                    {userRole === 'guru' && onGradeSubmit && (
+                      <div
+                        role="group"
+                        aria-label="Status kebenaran soal"
+                        className="inline-flex rounded-lg border border-line bg-canvas p-0.5 shrink-0"
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={isCurrentCorrect}
+                          onClick={() => {
+                            if (!isCurrentCorrect) handleToggleQuestionOverride(safeIdx);
+                          }}
+                          className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                            isCurrentCorrect
+                              ? 'bg-success text-white'
+                              : 'text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          Benar
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={!isCurrentCorrect}
+                          onClick={() => {
+                            if (isCurrentCorrect) handleToggleQuestionOverride(safeIdx);
+                          }}
+                          className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                            !isCurrentCorrect
+                              ? 'bg-danger text-white'
+                              : 'text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          Salah
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div
+                    className={`p-3.5 rounded-xl border text-xs space-y-1 min-w-0 ${
+                      !keyReady
+                        ? 'bg-warning-soft border-warning-border text-ink'
+                        : isCurrentCorrect
+                        ? 'bg-success-soft border-success-border text-ink'
+                        : hasAnswered
+                        ? 'bg-danger-soft border-danger-border text-ink'
+                        : 'bg-warning-soft border-warning-border text-ink'
+                    }`}
+                  >
+                    <p className="text-ink-muted">Jawaban Siswa</p>
+                    <p className="font-medium text-sm text-ink break-words">
+                      {formatStudentAnswerLabel(currentQ, currentUserAnswer)}
+                    </p>
+                  </div>
+
+                  {keyReady ? (
+                    <div className="p-3.5 rounded-xl border bg-success-soft border-success-border text-xs space-y-1 min-w-0">
+                      <p className="text-ink-muted">Kunci Resmi</p>
+                      <p className="font-semibold text-sm text-success break-words">
+                        {getQuestionCorrectLabel(currentQ)}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="p-3.5 rounded-xl border bg-warning-soft border-warning-border text-xs text-ink">
+                      Menunggu penilaian — kunci jawaban resmi akan tersedia setelah sinkronisasi selesai.
+                    </div>
+                  )}
+                </div>
+
+                {(qKind === 'multiple_choice' || qKind === 'listening') &&
+                  currentQ.options.length > 0 && (
+                    <div className="space-y-3">
+                      {currentQ.options.map((opt, optIdx) => {
+                        const isUserChoice = hasAnswered && currentUserAnswer === optIdx;
+                        const isCorrectAnswer = keyReady && optIdx === correctIndex;
+                        let optBg = 'bg-canvas border-line text-ink';
+                        if (isCorrectAnswer) {
+                          optBg = 'bg-success-soft border-success-border text-ink';
+                        } else if (isUserChoice && keyReady) {
+                          optBg = 'bg-danger-soft border-danger-border text-ink';
+                        } else if (isUserChoice) {
+                          optBg = 'bg-primary-soft border-primary-border text-ink';
+                        }
+
+                        return (
+                          <div
+                            key={optIdx}
+                            className={`p-3.5 rounded-xl border flex items-center justify-between text-xs gap-2 min-w-0 ${optBg}`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span
+                                className={`w-7 h-7 rounded-lg flex items-center justify-center font-semibold text-xs shrink-0 ${
+                                  isCorrectAnswer
+                                    ? 'bg-success text-white'
+                                    : isUserChoice && keyReady
+                                    ? 'bg-danger text-white'
+                                    : 'bg-surface border border-line text-ink'
+                                }`}
+                              >
+                                {String.fromCharCode(65 + optIdx)}
+                              </span>
+                              <div className="min-w-0">
+                                <span className="font-semibold text-sm font-chinese block break-words">
+                                  {opt.text}
+                                </span>
+                                {opt.pinyin && (
+                                  <span className="text-xs text-ink-muted block break-words">
+                                    {opt.pinyin}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="shrink-0">
+                              {isUserChoice && isCorrectAnswer && (
+                                <Badge tone="success">Pilihan Tepat</Badge>
+                              )}
+                              {isUserChoice && !isCorrectAnswer && (
+                                <Badge tone={keyReady ? 'danger' : 'primary'}>Pilihan Siswa</Badge>
+                              )}
+                              {isCorrectAnswer && !isUserChoice && (
+                                <Badge tone="success">Kunci Resmi</Badge>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                {keyReady && currentQ.explanation && (
+                  <div className="p-4 rounded-xl bg-canvas border border-line space-y-1.5 min-w-0">
+                    <div className="flex items-center gap-1.5 text-primary font-medium text-xs">
+                      <span className="material-symbols-outlined text-[16px]">school</span>
+                      <span>Pembahasan {teacherName}</span>
+                    </div>
+                    <p className="text-sm text-ink leading-relaxed break-words">
+                      {currentQ.explanation}
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-3 pt-3 border-t border-line">
+                  <Button
+                    variant="secondary"
+                    disabled={safeIdx === 0}
+                    onClick={() => setActiveQuestionIdx(Math.max(0, safeIdx - 1))}
+                  >
+                    Sebelumnya
+                  </Button>
+                  <Button
+                    disabled={safeIdx >= totalQuestions - 1}
+                    onClick={() => setActiveQuestionIdx(Math.min(totalQuestions - 1, safeIdx + 1))}
+                  >
+                    Berikutnya
+                  </Button>
+                </div>
+              </Card>
+            )}
+          </div>
+
+          <div className="lg:col-span-4 min-w-0 space-y-4 lg:sticky lg:top-20">
+            <Card padding="md" className="space-y-3">
+              <div className="flex items-center justify-between gap-2 border-b border-line pb-3">
+                <h4 className="text-sm font-semibold text-ink">Ringkasan Jawaban</h4>
+                <span className="text-xs text-ink-muted tabular-nums">
+                  {correctCount} Benar · {wrongCount} Salah
+                </span>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-primary-soft text-primary border border-primary-border flex items-center justify-center font-semibold text-base shrink-0">
+                  {teacherName.slice(0, 1).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-sm font-semibold text-ink truncate">{teacherName}</h4>
+                  <p className="text-xs text-primary truncate">{teacherRole}</p>
+                </div>
+              </div>
+
+              {userRole === 'siswa' && (
+                <div className="space-y-2 pt-2 border-t border-line">
+                  <p className="text-xs text-ink-muted">
+                    Masih bingung dengan Soal #{safeIdx + 1}? Kirim kartu soal ini ke Chat Laoshi.
+                  </p>
+                  <Button fullWidth icon="chat" onClick={handleOpenChatWithQuestion}>
+                    Tanya ke Laoshi
+                  </Button>
+                </div>
+              )}
+
+              {userRole === 'guru' && (
+                <p className="text-xs text-ink-muted pt-2 border-t border-line leading-relaxed">
+                  Gunakan kontrol Benar / Salah pada tiap soal atau ubah persentase nilai pada panel penilaian di atas.
                 </p>
-                <Button fullWidth icon="chat" onClick={handleOpenChatWithQuestion}>
-                  Tanya ke Laoshi
-                </Button>
-              </div>
-            )}
-
-            {userRole === 'guru' && (
-              <p className="text-xs text-ink-muted pt-2 border-t border-line leading-relaxed">
-                Gunakan tombol koreksi pada tiap soal atau ubah persentase nilai di panel atas bila terjadi kendala sistem.
-              </p>
-            )}
-          </Card>
+              )}
+            </Card>
+          </div>
         </div>
-      </div>
-
-      <Sheet
-        isOpen={showPaletteSheet}
-        onClose={() => setShowPaletteSheet(false)}
-        title={`Palet Nomor Soal (${correctCount} Benar · ${wrongCount} Salah)`}
-      >
-        {renderPaletteGrid(true)}
-      </Sheet>
+      )}
 
       <QuizReviewSaveModal
         saveType={saveFlashcardType}
         studentId={student?.id}
         quiz={quiz}
         currentQ={currentQ}
-        activeQuestionIdx={activeQuestionIdx}
+        activeQuestionIdx={safeIdx}
         hasAnswered={hasAnswered}
         currentUserAnswer={currentUserAnswer}
         onClose={() => setSaveFlashcardType(null)}

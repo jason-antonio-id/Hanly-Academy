@@ -1,3 +1,4 @@
+import { OFF_TOPIC_REFUSAL } from '../../lib/xiaoBaoGuard';
 import type { SpeakingWordMatch } from '../../store/types';
 import { AiGatewayError } from './types';
 import type { AiSpeechOutput, AiTutorOutput, AiVisionOutput } from './wave2Types';
@@ -73,6 +74,18 @@ export function parseAndValidateTutorOutput(raw: unknown, fallbackCitations: str
     throw new AiGatewayError('model_error', 'Keluaran Tutor Xiao Bao tidak valid.');
   }
   const obj = raw as Record<string, unknown>;
+  if (Boolean(obj.isOffTopic)) {
+    return {
+      answer: String(obj.answer || '').trim() || OFF_TOPIC_REFUSAL,
+      socraticHint: '',
+      citations: [],
+      grounded: false,
+      isOffTopic: true,
+      topicTag: String(obj.topicTag || 'di_luar_topik').slice(0, 48),
+      miniQuiz: undefined,
+    };
+  }
+
   const citations = Array.isArray(obj.citations)
     ? obj.citations.map((x) => String(x)).filter(Boolean).slice(0, 6)
     : fallbackCitations;
@@ -82,7 +95,7 @@ export function parseAndValidateTutorOutput(raw: unknown, fallbackCitations: str
     socraticHint: String(obj.socraticHint || 'Coba perhatikan konteks kata dan urutan kalimatnya terlebih dahulu.'),
     citations,
     grounded: citations.length > 0 || Boolean(obj.grounded),
-    isOffTopic: Boolean(obj.isOffTopic),
+    isOffTopic: false,
     topicTag: String(obj.topicTag || 'umum_hsk').slice(0, 48),
     miniQuiz: Array.isArray(obj.miniQuiz)
       ? obj.miniQuiz.slice(0, 3).map((item) => {

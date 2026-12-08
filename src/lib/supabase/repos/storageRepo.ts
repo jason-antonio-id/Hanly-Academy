@@ -269,3 +269,55 @@ export async function deletePrivateFile(
   await supabase.storage.from(bucket).remove([objectPath]).catch(() => {});
   await supabase.from('files').delete().eq('bucket', bucket).eq('object_path', objectPath);
 }
+
+export async function deleteAllGuruStorageFilesInSupabase(guruId: string): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) return;
+  if (!guruId) return;
+
+  const { data: fileRows, error: fetchErr } = await supabase
+    .from('files')
+    .select('bucket, object_path')
+    .eq('owner_id', guruId);
+
+  if (fetchErr) {
+    throw new Error(`Gagal membaca daftar berkas penyimpanan: ${fetchErr.message}`);
+  }
+
+  const pathsByBucket = new Map<PrivateBucket, Set<string>>();
+  for (const b of ['materials', 'chat-media', 'class-files', 'avatars'] as PrivateBucket[]) {
+    pathsByBucket.set(b, new Set());
+  }
+
+  for (const row of fileRows || []) {
+    const b = (row.bucket as PrivateBucket) || 'materials';
+    if (!pathsByBucket.has(b)) pathsByBucket.set(b, new Set());
+    if (row.object_path) pathsByBucket.get(b)!.add(row.object_path);
+  }
+
+  // Also list any files directly under <guruId>/ folder in each bucket
+  for (const bucket of ['materials', 'chat-media', 'class-files', 'avatars'] as PrivateBucket[]) {
+    const { data: listed } = await supabase.storage.from(bucket).list(guruId, { limit: 500 });
+    for (const obj of listed || []) {
+      if (obj.name && obj.id !== null) {
+        pathsByBucket.get(bucket)!.add(`${guruId}/${obj.name}`);
+      }
+    }
+  }
+
+  for (const [bucket, pathSet] of pathsByBucket.entries()) {
+    const paths = Array.from(pathSet);
+    if (paths.length === 0) continue;
+    const { error: removeErr } = await supabase.storage.from(bucket).remove(paths);
+    if (removeErr) {
+      throw new Error(`Gagal menghapus berkas di bucket ${bucket}: ${removeErr.message}`);
+    }
+  }
+
+  const { error: delMetaErr } = await supabase.from('files').delete().eq('owner_id', guruId);
+  if (delMetaErr) {
+    throw new Error(`Gagal menghapus metadata berkas: ${delMetaErr.message}`);
+  }
+
+  writePendingUploads([]);
+  signedUrlCache.clear();
+}

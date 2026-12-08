@@ -22,6 +22,7 @@ import { LessonEditorPane } from '../components/ai/LessonEditorPane';
 import { QuestionGeneratorView } from '../components/ai/QuestionGeneratorView';
 import { AiHistoryTransparencyView } from '../components/ai/AiHistoryTransparencyView';
 import { ClassAiConsentPanel } from '../components/ai/ClassAiConsentPanel';
+import { AiSimulationBanner } from '../components/ai/AiSimulationBanner';
 
 type AiTab = 'pelajaran' | 'soal' | 'izin' | 'transparansi';
 
@@ -108,30 +109,24 @@ export const GuruAiScreen: React.FC = () => {
     <div className="space-y-4">
       <PageHeader
         title="Asisten AI Guru"
-        subtitle={GUIDING_PRINCIPLE_TEXT}
+        subtitle={`${GUIDING_PRINCIPLE_TEXT} · Kuota hari ini ${todayUsage}/${quota}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="neutral">
-              Kuota hari ini: {todayUsage}/{quota}
-            </Badge>
-            <Badge tone="neutral">
-              Mode: Server AI
-            </Badge>
             <Button
               size="sm"
               variant="secondary"
               icon="smart_toy"
               onClick={() => navigate('/guru/asisten')}
             >
-              Chat Asisten Guru
+              Chat Asisten
             </Button>
             <Button
               size="sm"
-              variant="secondary"
+              variant="ghost"
               icon="info"
               onClick={() => setTransparencyCtx({ open: true })}
             >
-              Bagaimana AI dipakai
+              Panduan AI
             </Button>
             {activeTab === 'pelajaran' && (
               <Button size="sm" icon="auto_awesome" onClick={() => setShowWizard(true)}>
@@ -140,6 +135,18 @@ export const GuruAiScreen: React.FC = () => {
             )}
           </div>
         }
+      />
+
+      <AiSimulationBanner
+        role="guru"
+        userId={teacherId}
+        compact
+        onLoaded={() => setSelectedLessonId((prev) => prev || 'sim-lesson-work-meeting')}
+        onCleared={() => {
+          if (selectedLessonId?.startsWith('sim-')) {
+            setSelectedLessonId(null);
+          }
+        }}
       />
 
       <SegmentedControl<AiTab>

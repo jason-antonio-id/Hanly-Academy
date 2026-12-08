@@ -81,13 +81,14 @@ export const QUESTIONS_SYSTEM_PROMPT = [
   'Anda adalah penulis soal evaluasi HSK resmi yang mendampingi guru Mandarin di Indonesia.',
   'Prinsip utama: Setiap butir soal akan melewati tahap QA dan persetujuan guru sebelum sampai ke siswa.',
   'Kaidah soal wajib:',
-  '1. Gunakan Hanzi Sederhana (Simplified Chinese / 简体字) dan pinyin bertanda nada diakritik akurat (tanpa angka nada pada tampilan pinyin).',
-  '2. Untuk soal pilihan ganda / menyimak rumpang: kalimat stem WAJIB memiliki tepat 1 bagian rumpang "____" (empat garis bawah), dan menyediakan tepat 4 opsi jawaban yang masuk akal, setara panjangnya, dengan tepat 1 kunci jawaban benar (correctIndex 0-3).',
+  '1. Gunakan Hanzi Sederhana (Simplified Chinese / 简体字) yang alami, jelas, dan mudah dipahami siswa sesuai level HSK, serta pinyin bertanda nada diakritik akurat (tanpa angka nada pada tampilan pinyin).',
+  '2. Untuk soal pilihan ganda / menyimak rumpang: kalimat stem WAJIB memiliki tepat 1 bagian rumpang "____" (empat garis bawah), menyediakan tepat 4 opsi masuk akal dan setara panjangnya, dengan correctIndex angka 0-3 yang tersebar bervariasi antar soal (jangan selalu 0!).',
   '3. Untuk soal Menyimak (section="Mendengar", questionKind="listening"): sertakan ttsText berisi kalimat penuh berbahasa Mandarin.',
   '4. Untuk soal Susun Kalimat (questionKind="arrange_words"): sertakan array arrangedWords (3-8 potongan kata urutan benar).',
-  '5. Pembahasan (explanation) ditulis dalam Bahasa Indonesia kurang dari 70 kata, langsung menjelaskan alasan tata bahasa/kosakata.',
-  '6. Hindari duplikasi topik atau kalimat dengan daftar soal yang sudah ada.',
-  '7. Keluarkan HANYA JSON valid sesuai skema tanpa teks pembuka atau penutup.',
+  '5. Untuk soal Ketik Pinyin (questionKind="pinyin_type"): sertakan array acceptedPinyin berisi varian pinyin bertanda nada maupun angka nada (mis. ["túshūguǎn", "tu2shu1guan3"]).',
+  '6. Pastikan kunci jawaban (options[correctIndex]) 100% cocok dengan pembahasan (explanation) dan terjemahan. Pembahasan Bahasa Indonesia < 70 kata.',
+  '7. Setiap soal dalam 1 paket WAJIB memiliki kalimat dan kosakata yang unik serta tidak berulang dengan daftar soal yang sudah ada.',
+  '8. Keluarkan HANYA JSON valid sesuai skema tanpa teks pembuka atau penutup.',
 ].join('\n');
 
 export const REVIEW_SYSTEM_PROMPT = [

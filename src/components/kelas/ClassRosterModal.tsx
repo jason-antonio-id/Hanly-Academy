@@ -4,7 +4,7 @@ import { ClassEntity, StudentEntity, dbActions } from '../../store/db';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase/client';
 import { Avatar } from '../Branding';
 import { showToast } from '../../utils/toast';
-import { Badge, Button, IconButton, Input, Sheet } from '../ui';
+import { Badge, Button, IconButton, Input, ScrollArea, Sheet } from '../ui';
 
 interface ClassRosterModalProps {
   cls: ClassEntity | null;
@@ -211,77 +211,78 @@ export const ClassRosterModal: React.FC<ClassRosterModalProps> = ({
           </Badge>
         </div>
 
-        <div className="space-y-2">
-          {cls.studentIds.length === 0 ? (
-            <div className="p-6 text-center text-xs text-ink-muted bg-canvas rounded-xl border border-line">
-              Belum ada siswa yang bergabung. Bagikan kode gabung atau tambahkan siswa menggunakan email akun mereka.
-            </div>
-          ) : (
-            cls.studentIds.map((sId) => {
-              const st = students.find((s) => s.id === sId);
-              if (!st) return null;
-              return (
-                <div
-                  key={st.id}
-                  className="p-3.5 rounded-xl bg-canvas border border-line flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Avatar name={st.name} size="sm" />
-                    <div className="min-w-0">
-                      <p className="font-semibold text-sm text-ink truncate">{st.name}</p>
-                      <p className="text-xs text-ink-muted truncate">
-                        {st.univ || st.email}
-                        {st.hskLevel ? ` · ${st.hskLevel}` : ''}
-                      </p>
+        <ScrollArea maxHeight="360px" restoreKey={`roster-${cls.id}`} ariaLabel="Daftar siswa terdaftar">
+          <div className="space-y-2 pr-1">
+            {cls.studentIds.length === 0 ? (
+              <div className="p-6 text-center text-xs text-ink-muted bg-canvas rounded-xl border border-line">
+                Belum ada siswa yang bergabung. Bagikan kode gabung atau tambahkan siswa menggunakan email akun mereka.
+              </div>
+            ) : (
+              cls.studentIds.map((sId) => {
+                const st = students.find((s) => s.id === sId);
+                if (!st) return null;
+                return (
+                  <div
+                    key={st.id}
+                    className="p-3.5 rounded-xl bg-canvas border border-line flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Avatar name={st.name} size="sm" />
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm text-ink truncate">{st.name}</p>
+                        <p className="text-xs text-ink-muted truncate">
+                          {st.univ || st.email}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <Button
+                        size="sm"
+                        variant="soft"
+                        icon="chat"
+                        onClick={() => {
+                          onClose();
+                          navigate(`/guru/chat/${st.id}`);
+                        }}
+                      >
+                        Kirim pesan
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          dbActions.issueCertificate(st.id, cls.id);
+                          showToast(`Sertifikat penyelesaian kelas diterbitkan untuk ${st.name}!`);
+                        }}
+                      >
+                        Sertifikat
+                      </Button>
+
+                      <IconButton
+                        icon="person_remove"
+                        label={`Keluarkan ${st.name} dari kelas`}
+                        size="sm"
+                        variant="ghost"
+                        className="text-danger hover:bg-danger-soft"
+                        onClick={() => {
+                          const updated = cls.studentIds.filter((id) => id !== st.id);
+                          dbActions.saveClass({
+                            ...cls,
+                            studentIds: updated,
+                          });
+                          onUpdateClass({ ...cls, studentIds: updated });
+                          showToast(`${st.name} dikeluarkan dari kelas`);
+                        }}
+                      />
                     </div>
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <Button
-                      size="sm"
-                      variant="soft"
-                      icon="chat"
-                      onClick={() => {
-                        onClose();
-                        navigate(`/guru/chat/${st.id}`);
-                      }}
-                    >
-                      Kirim pesan
-                    </Button>
-
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        dbActions.issueCertificate(st.id, cls.id);
-                        showToast(`Sertifikat penyelesaian kelas diterbitkan untuk ${st.name}!`);
-                      }}
-                    >
-                      Sertifikat
-                    </Button>
-
-                    <IconButton
-                      icon="person_remove"
-                      label={`Keluarkan ${st.name} dari kelas`}
-                      size="sm"
-                      variant="ghost"
-                      className="text-danger hover:bg-danger-soft"
-                      onClick={() => {
-                        const updated = cls.studentIds.filter((id) => id !== st.id);
-                        dbActions.saveClass({
-                          ...cls,
-                          studentIds: updated,
-                        });
-                        onUpdateClass({ ...cls, studentIds: updated });
-                        showToast(`${st.name} dikeluarkan dari kelas`);
-                      }}
-                    />
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
+                );
+              })
+            )}
+          </div>
+        </ScrollArea>
 
         <div className="flex flex-col-reverse sm:flex-row sm:justify-between sm:items-center gap-2.5 pt-3 border-t border-line">
           <Button

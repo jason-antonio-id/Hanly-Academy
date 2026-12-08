@@ -5,6 +5,7 @@ import { buildAudienceFromTarget } from './notifications';
 import { getQuizUnapprovedAiQuestions } from './aiStore';
 import { nowDateTimeStr } from '../lib/date';
 import { createUniqueId } from '../lib/id';
+import { clearTombstone, markTombstone } from '../lib/supabase/repos/syncTombstones';
 
 export function saveQuiz(quizData: Omit<QuizEntity, 'id'> & { id?: string }): QuizEntity {
   if (quizData.status === 'published') {
@@ -70,11 +71,13 @@ export function saveQuiz(quizData: Omit<QuizEntity, 'id'> & { id?: string }): Qu
     });
   }
 
+  clearTombstone('quiz', saved.id);
   persistDb({ ...db, quizzes, notifications });
   return saved;
 }
 
 export function deleteQuiz(quizId: string) {
+  markTombstone('quiz', quizId);
   const db = getDbSnapshot();
   const quizzes = db.quizzes.filter((q) => q.id !== quizId);
   persistDb({ ...db, quizzes });

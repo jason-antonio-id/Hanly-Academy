@@ -11,6 +11,40 @@ interface TargetPickerProps {
   className?: string;
 }
 
+const LAST_TARGET_KEY = 'hanly.last_target.v1';
+
+export function saveLastTargetSpec(spec: TargetSpec): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LAST_TARGET_KEY, JSON.stringify(spec));
+  } catch {}
+}
+
+export function loadLastTargetSpec(availableClassIds: string[]): TargetSpec | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LAST_TARGET_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as TargetSpec;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (parsed.mode === 'classes') {
+      const validIds = (parsed.classIds || []).filter((id) => availableClassIds.includes(id));
+      if (validIds.length === 0) return null;
+      return { mode: 'classes', classIds: validIds, studentIds: [] };
+    }
+    if (parsed.mode === 'all' || parsed.mode === 'students') {
+      return {
+        mode: parsed.mode,
+        classIds: Array.isArray(parsed.classIds) ? parsed.classIds : [],
+        studentIds: Array.isArray(parsed.studentIds) ? parsed.studentIds : [],
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export const TargetPicker: React.FC<TargetPickerProps> = ({
   value,
   onChange,
@@ -20,7 +54,6 @@ export const TargetPicker: React.FC<TargetPickerProps> = ({
   const { user } = useAuth();
   const { db } = useDb();
   const [searchQuery, setSearchQuery] = useState('');
-  const [hskFilter, setHskFilter] = useState<string>('all');
   const [classFilter, setClassFilter] = useState<string>('all');
   const [draftClassIds, setDraftClassIds] = useState<string[]>(value.classIds || []);
   const [draftStudentIds, setDraftStudentIds] = useState<string[]>(value.studentIds || []);
@@ -64,17 +97,15 @@ export const TargetPicker: React.FC<TargetPickerProps> = ({
         s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         s.email.toLowerCase().includes(searchQuery.toLowerCase());
 
-      const matchHsk = hskFilter === 'all' || s.hskLevel === hskFilter;
-
       let matchClass = true;
       if (classFilter !== 'all') {
         const cls = myClasses.find((c) => c.id === classFilter);
         matchClass = cls ? cls.studentIds.includes(s.id) : false;
       }
 
-      return matchSearch && matchHsk && matchClass;
+      return matchSearch && matchClass;
     });
-  }, [myEnrolledStudents, myClasses, searchQuery, hskFilter, classFilter]);
+  }, [myEnrolledStudents, myClasses, searchQuery, classFilter]);
 
   const handleModeChange = (mode: 'all' | 'classes' | 'students') => {
     if (value.mode === 'classes' && value.classIds.length > 0) {
@@ -277,23 +308,9 @@ export const TargetPicker: React.FC<TargetPickerProps> = ({
 
             <div className="flex flex-wrap items-center gap-2">
               <Select
-                value={hskFilter}
-                onChange={(e) => setHskFilter(e.target.value)}
-                className="w-auto min-w-[120px] text-base sm:text-xs"
-              >
-                <option value="all">Semua HSK</option>
-                <option value="HSK 1">HSK 1</option>
-                <option value="HSK 2">HSK 2</option>
-                <option value="HSK 3">HSK 3</option>
-                <option value="HSK 4">HSK 4</option>
-                <option value="HSK 5">HSK 5</option>
-                <option value="HSK 6">HSK 6</option>
-              </Select>
-
-              <Select
                 value={classFilter}
                 onChange={(e) => setClassFilter(e.target.value)}
-                className="w-auto max-w-[180px] text-base sm:text-xs"
+                className="w-auto max-w-[220px] text-base sm:text-xs"
               >
                 <option value="all">Semua Kelas</option>
                 {myClasses.map((c) => (
@@ -335,14 +352,7 @@ export const TargetPicker: React.FC<TargetPickerProps> = ({
                     <div className="flex items-center gap-2.5 min-w-0">
                       <Avatar name={student.name} size="sm" />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <p className="text-xs font-medium text-ink truncate">{student.name}</p>
-                          {student.hskLevel && (
-                            <span className="text-xs text-ink-muted shrink-0">
-                              {student.hskLevel}
-                            </span>
-                          )}
-                        </div>
+                        <p className="text-xs font-medium text-ink truncate">{student.name}</p>
                         <p className="text-xs text-ink-subtle truncate">{student.email}</p>
                       </div>
                     </div>

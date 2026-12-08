@@ -409,7 +409,6 @@ export const SiswaRuangKelasScreen: React.FC = () => {
                     <div className="min-w-0">
                       <p className="font-semibold text-ink truncate text-sm">{st.name}</p>
                       {st.univ && <p className="text-xs text-ink-muted truncate">{st.univ}</p>}
-                      {st.hskLevel && <span className="text-xs text-primary font-medium">{st.hskLevel}</span>}
                     </div>
                   </div>
                 ))}

@@ -65,8 +65,8 @@
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-body: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-calligraphy: "Noto Serif SC", serif;
-  --font-hanzi: "Noto Serif SC", serif;
-  --font-chinese: "Noto Serif SC", serif;
+  --font-hanzi: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
+  --font-chinese: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
 }
 
 html {
@@ -91,6 +91,9 @@ body {
   font-family: var(--font-sans);
   background-color: var(--color-canvas);
   color: var(--color-ink);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -165,8 +168,14 @@ input[type="submit"] {
   scrollbar-color: rgba(194, 65, 45, 0.22) transparent;
 }
 
-.font-calligraphy, .font-hanzi, .font-chinese {
+.font-calligraphy {
   font-family: var(--font-calligraphy);
+}
+
+.font-hanzi, .font-chinese {
+  font-family: var(--font-hanzi);
+  line-height: 1.5;
+  font-synthesis: none;
 }
 
 .chinese-seal {

@@ -5,6 +5,7 @@ import { getDbSnapshot } from '../../store/persistence';
 import { getAccessToken, isSupabaseConfigured, supabase } from '../../lib/supabase/client';
 import {
   assertNoStudentPrivacyLeak,
+  isAiDemoMode,
   probeAiServerHealth,
   resolveAiMode,
 } from '../../services/ai';
@@ -25,15 +26,18 @@ export async function runAllAiDiagnosticChecks(): Promise<DiagnosticCheckItem[]>
   const checks: DiagnosticCheckItem[] = [];
   const configured = isSupabaseConfigured;
   const token = await getAccessToken();
+  const demoMode = isAiDemoMode();
 
   // 1. Supabase & API /api/health
   const health = await probeAiServerHealth(true);
   checks.push({
     id: 'supabase_health',
     label: '1. Koneksi Supabase & /api/health',
-    status: !configured ? 'fail' : health.ok ? 'pass' : 'warn',
+    status: !configured ? 'warn' : health.ok ? 'pass' : 'warn',
     detail: !configured
-      ? 'VITE_SUPABASE_URL atau VITE_SUPABASE_ANON_KEY belum dikonfigurasi.'
+      ? 'Mode lokal aktif (VITE_SUPABASE_URL atau VITE_SUPABASE_ANON_KEY belum dikonfigurasi).'
+      : demoMode
+      ? 'VITE_DEMO_MODE aktif — layanan AI berjalan di mode simulasi lokal.'
       : health.ok
       ? `Terhubung (${health.latencyMs}ms) · Model AI: ${health.model || '-'}`
       : `Endpoint /api/health mengembalikan status ${health.error || 'tidak aktif'}.`,
@@ -76,10 +80,12 @@ export async function runAllAiDiagnosticChecks(): Promise<DiagnosticCheckItem[]>
 
   // 4. Fungsi Gemini Vercel (/api/ai/*) & Uji Singkat
   let geminiTestStatus: DiagnosticStatus = health.ok && health.aiEnabled ? 'pass' : 'warn';
-  let geminiTestDetail = health.aiEnabled
+  let geminiTestDetail = demoMode
+    ? 'VITE_DEMO_MODE=true aktif — seluruh permintaan AI diarahkan ke simulator lokal (0 panggilan API).'
+    : health.aiEnabled
     ? `Fungsi AI serverless aktif (${health.model || 'gemini'}).`
     : 'Kunci API Gemini atau layanan AI belum aktif di environment server.';
-  if (health.ok && health.aiEnabled && token) {
+  if (!demoMode && health.ok && health.aiEnabled && token) {
     try {
       const res = await fetch('/api/ai/title', {
         method: 'POST',

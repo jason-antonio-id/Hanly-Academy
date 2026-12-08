@@ -7,6 +7,7 @@ import {
   LessonPlanSnapshot,
   LessonPlanStatus,
 } from './types';
+import { clearTombstone, markTombstone } from '../lib/supabase/repos/syncTombstones';
 
 function extractSnapshot(plan: LessonPlanSnapshot): LessonPlanSnapshot {
   return {
@@ -102,6 +103,7 @@ export function saveLessonPlan(
     updatedAt: now,
   };
 
+  clearTombstone('lessonPlan', created.id);
   persistDb({
     ...db,
     lessonPlans: [created, ...list],
@@ -187,6 +189,7 @@ export function restoreLessonVersion(lessonId: string, version: number): LessonP
 }
 
 export function deleteLessonPlan(lessonId: string): void {
+  markTombstone('lessonPlan', lessonId);
   const db = getDbSnapshot();
   const list = (db.lessonPlans || []).filter((l) => l.id !== lessonId);
   persistDb({ ...db, lessonPlans: list });

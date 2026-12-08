@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ACTIVE_EXAM_REFUSAL } from '../../lib/xiaoBaoGuard';
 import { useConnectivity } from '../../lib/sync/connectivity';
 import { queueOfflineTutorPrompt, useOfflineAiQueue } from '../../lib/sync/offlineAiQueue';
 import {
   buildLocalSessionTitle,
   extractClassDocuments,
+  loadAiPresentationPackage,
   requestSessionTitle,
   retrieveTopBm25Chunks,
   streamServerAiChat,
+  streamSimulatedAiChat,
 } from '../../services/ai';
 import { checkAndIncrementStudentQuota } from '../../store/aiConsentStore';
 import { dbActions, useDb } from '../../store/db';
@@ -17,7 +20,7 @@ import { SyncStatusBadge } from '../SyncStatusBadge';
 import { BottomSheet } from '../mobile/BottomSheet';
 import { AiBadge } from '../ai/AiTransparencySheet';
 import { SaveFlashcardModal } from '../quiz/SaveFlashcardModal';
-import { AiChatComposer } from './AiChatComposer';
+import { AiChatComposer, type AiChatSource } from './AiChatComposer';
 import { AiChatMessageList } from './AiChatMessageList';
 import { AiChatSidebar } from './AiChatSidebar';
 import { buildDraftLessonSnapshotFromChat } from './aiChatUtils';
@@ -108,6 +111,13 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
     };
   }, []);
 
+  const hasActiveExam = useMemo(
+    () =>
+      role === 'siswa' &&
+      (db.attempts || []).some((a) => a.studentId === ownerId && a.status === 'berjalan'),
+    [db.attempts, ownerId, role]
+  );
+
   const classDocs = useMemo(
     () =>
       extractClassDocuments({
@@ -137,7 +147,11 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
     navigate(`${baseRoute}/${created.id}`);
   };
 
-  const sendMessageFlow = async (rawPrompt?: string, mode: 'chat' | 'quiz_me' = 'chat') => {
+  const sendMessageFlow = async (
+    rawPrompt?: string,
+    mode: 'chat' | 'quiz_me' = 'chat',
+    source: AiChatSource = 'gemini'
+  ) => {
     const clean = (rawPrompt ?? input).trim();
     if (!clean || isStreaming) return;
 
@@ -147,7 +161,7 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
         ownerId,
         role,
         classId: selectedClassId || undefined,
-        title: buildLocalSessionTitle(clean),
+        title: hasActiveExam ? 'Ujian sedang berlangsung' : buildLocalSessionTitle(clean),
       });
       navigate(`${baseRoute}/${targetSession.id}`, { replace: true });
     }
@@ -158,6 +172,27 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
 
     if (rawPrompt === undefined || rawPrompt === input) {
       setInput('');
+    }
+
+    if (hasActiveExam) {
+      dbActions.saveTutorMessage({
+        sessionId: targetSession.id,
+        ownerId,
+        role: 'user',
+        text: clean,
+      });
+      dbActions.saveTutorMessage({
+        sessionId: targetSession.id,
+        ownerId,
+        role: 'assistant',
+        text: ACTIVE_EXAM_REFUSAL,
+        socraticHint: '',
+        grounded: false,
+        isOffTopic: true,
+        topicTag: 'ujian_aktif',
+      });
+      showToast(ACTIVE_EXAM_REFUSAL);
+      return;
     }
 
     dbActions.saveTutorMessage({
@@ -171,11 +206,13 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
       dbActions.updateTutorSession(targetSession.id, {
         title: buildLocalSessionTitle(clean),
       });
-      void requestSessionTitle(clean, role).then((smartTitle) => {
-        if (smartTitle) {
-          dbActions.updateTutorSession(targetSession!.id, { title: smartTitle });
-        }
-      });
+      if (source === 'gemini') {
+        void requestSessionTitle(clean, role).then((smartTitle) => {
+          if (smartTitle) {
+            dbActions.updateTutorSession(targetSession!.id, { title: smartTitle });
+          }
+        });
+      }
     }
 
     const activeCls = db.classes.find((c) => c.id === selectedClassId);
@@ -189,7 +226,7 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
 
     const isDeviceOffline =
       connectivity !== 'online' || (typeof navigator !== 'undefined' && navigator.onLine === false);
-    if (isDeviceOffline) {
+    if (isDeviceOffline && source === 'gemini') {
       try {
         await queueOfflineTutorPrompt({
           sessionId: targetSession.id,
@@ -216,42 +253,52 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
     setStreamingText('');
 
     try {
-      if (role === 'siswa') {
+      if (role === 'siswa' && source === 'gemini') {
         const quota = checkAndIncrementStudentQuota(ownerId, 'tutor', selectedClassId || undefined);
         if (!quota.allowed) {
           throw new Error(quota.reason || 'Kuota harian Tutor Xiao Bao (40 pesan/hari) tercapai.');
         }
       }
 
-      const out = await streamServerAiChat({
-        input: {
-          pseudonymId,
-          role,
-          classId: selectedClassId || undefined,
-          hskLevel,
-          message: clean,
-          mode,
-          turns: recentTurns,
-          contextChunks,
-        },
-        signal: controller.signal,
-        onToken: (acc) => setStreamingText(acc),
-      });
+      const chatInput = {
+        pseudonymId,
+        role,
+        classId: selectedClassId || undefined,
+        hskLevel,
+        message: clean,
+        mode,
+        turns: recentTurns,
+        contextChunks,
+      };
+      const out =
+        source === 'simulation'
+          ? await streamSimulatedAiChat({
+              input: chatInput,
+              signal: controller.signal,
+              onToken: (acc) => setStreamingText(acc),
+            })
+          : await streamServerAiChat({
+              input: chatInput,
+              signal: controller.signal,
+              onToken: (acc) => setStreamingText(acc),
+            });
 
       dbActions.saveTutorMessage({
         sessionId: targetSession.id,
         ownerId,
         role: 'assistant',
         text: out.answer,
-        socraticHint: out.socraticHint,
-        grounded: out.grounded || grounded,
+        socraticHint: out.isOffTopic ? '' : out.socraticHint,
+        grounded: out.isOffTopic ? false : out.grounded || grounded,
         isOffTopic: out.isOffTopic,
         topicTag: out.topicTag,
-        sources: contextChunks.slice(0, 4).map((c) => ({
-          id: c.id,
-          title: c.title,
-          sourceType: c.sourceType,
-        })),
+        sources: out.isOffTopic
+          ? undefined
+          : contextChunks.slice(0, 4).map((c) => ({
+              id: c.id,
+              title: c.title,
+              sourceType: c.sourceType,
+            })),
       });
     } catch (err) {
       if (!controller.signal.aborted) {
@@ -430,6 +477,22 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
             <SyncStatusBadge compact />
             <button
               type="button"
+              onClick={() => {
+                loadAiPresentationPackage({ role, userId: ownerId });
+                showToast(
+                  role === 'guru'
+                    ? 'Data simulasi Guru & materi kelas siswa dimuat.'
+                    : 'Contoh obrolan & latihan simulasi Siswa dimuat.'
+                );
+              }}
+              className="min-h-[40px] px-2.5 rounded-lg border border-line bg-canvas hover:border-primary text-xs font-medium text-ink inline-flex items-center gap-1 cursor-pointer"
+              title="Muat data simulasi presentasi tanpa memakai kuota Gemini API"
+            >
+              <span className="material-symbols-outlined text-[16px] text-primary">science</span>
+              <span className="hidden sm:inline">Muat Simulasi</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setHistoryOpen(true)}
               className="md:hidden min-h-[40px] px-2.5 rounded-lg border border-line bg-canvas text-xs font-medium text-ink inline-flex items-center gap-1 cursor-pointer"
               aria-label="Riwayat Obrolan"
@@ -448,6 +511,13 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
             </button>
           </div>
         </header>
+
+        {hasActiveExam && (
+          <div className="shrink-0 px-4 py-2.5 bg-warning-soft border-b border-warning-border text-xs text-ink flex items-center gap-2">
+            <span className="material-symbols-outlined text-[16px] text-warning shrink-0">lock</span>
+            <span>{ACTIVE_EXAM_REFUSAL}</span>
+          </div>
+        )}
 
         {pendingTutorCount > 0 && (
           <div className="shrink-0 px-4 py-2 bg-warning-soft border-b border-warning-border text-xs text-ink flex items-center gap-2">
@@ -473,19 +543,22 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
           onShareWithTeacher={role === 'siswa' ? handleShareWithTeacher : undefined}
           onSaveFlashcard={role === 'siswa' ? handleSaveFlashcard : undefined}
           onSendToLessonDesigner={role === 'guru' ? handleSendToLessonDesigner : undefined}
-          onStarterSelect={(prompt) => void sendMessageFlow(prompt, 'chat')}
+          onStarterSelect={
+            hasActiveExam ? undefined : (prompt) => void sendMessageFlow(prompt, 'chat')
+          }
         />
 
         <AiChatComposer
           role={role}
           value={input}
           onChange={setInput}
-          onSend={(txt, mode) => void sendMessageFlow(txt, mode)}
+          onSend={(txt, mode, src) => void sendMessageFlow(txt, mode, src)}
           onStop={handleStop}
           isStreaming={isStreaming}
           classOptions={classOptions}
           selectedClassId={selectedClassId}
           onClassChange={setSelectedClassId}
+          disabled={hasActiveExam}
         />
       </div>
 

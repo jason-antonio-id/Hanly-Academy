@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { isSupabaseConfigured, supabase } from '../supabase/client';
 import { isAppOnline } from './connectivity';
 
-export type SyncConnectionState = 'connected' | 'reconnecting' | 'local';
+export type SyncConnectionState = 'connected' | 'syncing' | 'reconnecting' | 'local';
 
 type SyncBridgeHooks = {
   flushOutbox: () => Promise<void>;

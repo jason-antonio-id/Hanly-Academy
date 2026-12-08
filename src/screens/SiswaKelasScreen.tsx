@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   useDb,
   expandAgendasInRange,
+  getAttemptVisibility,
   isVisibleTo,
   isAgendaVisibleToStudent,
   getStudentAttendanceStats,
@@ -17,7 +18,7 @@ import { JoinClassSheet } from '../components/kelas/JoinClassSheet';
 export const SiswaKelasScreen: React.FC = () => {
   const { user } = useAuth();
   const db = useDb((state) => state);
-  const { classes, students, announcements, attempts, settings } = db;
+  const { classes, students, announcements, attempts, quizzes, settings } = db;
   const navigate = useNavigate();
   const [joinOpen, setJoinOpen] = useState(false);
 
@@ -56,9 +57,11 @@ export const SiswaKelasScreen: React.FC = () => {
     (a) => a.status === 'sent' && isVisibleTo(a.target, currentStudent, db)
   );
 
-  const myAttempts = attempts.filter(
-    (a) => currentStudent && a.studentId === currentStudent.id && a.status === 'dinilai'
-  );
+  const myAttempts = attempts.filter((a) => {
+    if (!currentStudent || a.studentId !== currentStudent.id) return false;
+    const quiz = quizzes.find((q) => q.id === a.quizId);
+    return getAttemptVisibility(a, quiz).canSeeScore;
+  });
   const averageScore =
     myAttempts.length > 0
       ? Math.round(myAttempts.reduce((acc, a) => acc + a.percentage, 0) / myAttempts.length)
@@ -78,7 +81,7 @@ export const SiswaKelasScreen: React.FC = () => {
             Kelas &amp; Perkuliahan Saya
           </h1>
           <p className="text-sm text-ink-muted">
-            {currentStudent?.hskLevel ? `${currentStudent.hskLevel} · ` : ''}Rata-rata nilai {averageScore}%
+            Rata-rata nilai {averageScore}%
           </p>
         </div>
 
@@ -126,9 +129,8 @@ export const SiswaKelasScreen: React.FC = () => {
         </Card>
       )}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Stat label="Level HSK" value={currentStudent?.hskLevel || 'Belum Diuji'} hint="Standard V3.0" accent="primary" />
-        <Stat label="Rata-rata Nilai" value={`${averageScore}/100`} hint={`Dari ${myAttempts.length} kuis`} />
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <Stat label="Rata-rata Nilai" value={`${averageScore}/100`} hint={`Dari ${myAttempts.length} kuis`} accent="primary" />
         <Stat label="Kelas Terdaftar" value={enrolledClasses.length} hint="Kelas aktif" />
         <Stat
           label="Kehadiran"

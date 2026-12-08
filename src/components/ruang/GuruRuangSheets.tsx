@@ -232,7 +232,6 @@ export const GuruRuangSheets: React.FC<GuruRuangSheetsProps> = ({
                       <p className="text-sm font-medium text-ink truncate">{st.name}</p>
                       <p className="text-xs text-ink-muted truncate">
                         {st.univ || 'Umum'}
-                        {st.hskLevel ? ` · ${st.hskLevel}` : ''}
                       </p>
                     </div>
                   </div>

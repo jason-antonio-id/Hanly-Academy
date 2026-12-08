@@ -16,8 +16,16 @@ export interface ServerHealthProbeResult {
   error?: string;
 }
 
+export function isAiDemoMode(): boolean {
+  return String(import.meta.env?.VITE_DEMO_MODE ?? '').toLowerCase() === 'true';
+}
+
+export function isUseServerTtsEnabled(): boolean {
+  return !isAiDemoMode() && String(import.meta.env?.VITE_USE_SERVER_TTS ?? '').toLowerCase() === 'true';
+}
+
 export function getConfiguredAiModeRaw(): string {
-  return 'server';
+  return isAiDemoMode() ? 'demo' : 'server';
 }
 
 export function hasClientDirectKey(): boolean {
@@ -29,6 +37,18 @@ export function isProdDirectGuardBlocked(): boolean {
 }
 
 export async function probeAiServerHealth(force = false): Promise<ServerHealthProbeResult> {
+  if (isAiDemoMode()) {
+    serverHealthyCache = true;
+    serverHealthAiEnabled = true;
+    serverHealthModel = `${DEFAULT_AI_MODEL} (simulasi)`;
+    return {
+      configured: true,
+      ok: true,
+      aiEnabled: true,
+      model: serverHealthModel,
+      latencyMs: 0,
+    };
+  }
   if (!force && serverHealthProbing) {
     return serverHealthProbing;
   }

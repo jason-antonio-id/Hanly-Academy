@@ -13,6 +13,7 @@ import {
   PortalNotFoundScreen,
 } from './components/SystemScreens';
 import { OverflowDebugOverlay } from './components/dev/OverflowDebugOverlay';
+import { SyncDebugPanel } from './components/dev/SyncDebugPanel';
 import { AiDebugOverlay } from './components/ai/AiDebugOverlay';
 import { PwaUpdatePrompt } from './components/PwaUpdatePrompt';
 import { flushWaitlistOutbox } from './lib/waitlistOutbox';
@@ -275,6 +276,7 @@ export default function App() {
               </Routes>
             </Suspense>
             <OverflowDebugOverlay />
+            <SyncDebugPanel />
             <AiDebugOverlay />
             <PwaUpdatePrompt />
           </AuthProvider>

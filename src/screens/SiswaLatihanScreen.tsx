@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useDb, filterApprovedStudentQuestions, isVisibleTo, normalizeTargetSpec } from '../store/db';
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useDb, getAttemptVisibility, getGradableQuestions, isVisibleTo, normalizeTargetSpec } from '../store/db';
 import { useAuth } from '../context/AuthContext';
 import { QuizReview } from '../components/QuizReview';
 import { Badge, Button, Card, EmptyState, ListRow, PageHeader, ScrollArea, Tabs } from '../components/ui';
@@ -11,24 +11,35 @@ export const SiswaLatihanScreen: React.FC = () => {
   const db = useDb((state) => state);
   const { quizzes, attempts, students } = db;
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const attemptIdFromQuery = searchParams.get('attemptId');
 
   const [activeTab, setActiveTab] = useState<'tinjauan' | 'riwayat' | 'bank'>('tinjauan');
-  const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
+  const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(attemptIdFromQuery);
   const [showTransparency, setShowTransparency] = useState(false);
+
+  useEffect(() => {
+    if (attemptIdFromQuery) {
+      setSelectedAttemptId(attemptIdFromQuery);
+      setActiveTab('tinjauan');
+    }
+  }, [attemptIdFromQuery]);
 
   const studentEmail = user?.email || '';
   const currentStudent = students.find(
     (s) => (user?.studentId && s.id === user.studentId) || s.email.toLowerCase() === studentEmail.toLowerCase()
   );
+  const visibilityStudent =
+    currentStudent || (user?.id ? { id: user.studentId || user.id } : null);
 
   const myAttempts = attempts
-    .filter((a) => currentStudent && a.studentId === currentStudent.id)
+    .filter((a) => visibilityStudent && a.studentId === visibilityStudent.id)
     .sort((a, b) => (b.submittedAt || b.startedAt).localeCompare(a.submittedAt || a.startedAt));
 
   const assignedQuizzes = quizzes.filter((q) => {
     if (q.status !== 'published') return false;
     const target = q.target || normalizeTargetSpec(undefined, q.classIds, q.studentIds);
-    return isVisibleTo(target, currentStudent, db);
+    return isVisibleTo(target, visibilityStudent, db);
   });
 
   const latestFinishedAttempt =
@@ -95,7 +106,8 @@ export const SiswaLatihanScreen: React.FC = () => {
             <ScrollArea maxHeight="480px" restoreKey="siswa-latihan-riwayat" innerClassName="divide-y divide-line" ariaLabel="Riwayat pengerjaan kuis">
               {myAttempts.map((att) => {
                 const quiz = quizzes.find((q) => q.id === att.quizId);
-                const isPassing = att.percentage >= (quiz?.passingGrade || 70);
+                const visibility = getAttemptVisibility(att, quiz);
+                const isPassing = visibility.canSeeScore && att.percentage >= (quiz?.passingGrade || 70);
 
                 return (
                   <ListRow
@@ -105,18 +117,26 @@ export const SiswaLatihanScreen: React.FC = () => {
                       att.submittedAt
                         ? new Date(att.submittedAt).toLocaleDateString('id-ID')
                         : 'Sedang Berjalan'
-                    }${att.manualAdjustment ? ' · Nilai disesuaikan pengajar' : ''}`}
-                    meta={att.feedback ? `Catatan: ${att.feedback}` : undefined}
+                    }${visibility.canSeeScore && att.manualAdjustment ? ' · Nilai disesuaikan pengajar' : ''}`}
+                    meta={visibility.canSeeScore && att.feedback ? `Catatan: ${att.feedback}` : undefined}
                     trailing={
                       <div className="flex items-center gap-3">
                         <div className="text-right">
-                          <p className="text-base font-semibold text-ink tabular-nums">{att.score}</p>
-                          <div className="flex items-center justify-end gap-1 flex-wrap">
-                            {att.dikerjakanOffline && <Badge tone="warning">Dikerjakan Offline</Badge>}
-                            <Badge tone={isPassing ? 'success' : 'warning'}>
-                              {att.percentage}%
+                          {visibility.canSeeScore ? (
+                            <>
+                              <p className="text-base font-semibold text-ink tabular-nums">{att.score}</p>
+                              <div className="flex items-center justify-end gap-1 flex-wrap">
+                                {att.dikerjakanOffline && <Badge tone="warning">Dikerjakan Offline</Badge>}
+                                <Badge tone={isPassing ? 'success' : 'warning'}>
+                                  {att.percentage}%
+                                </Badge>
+                              </div>
+                            </>
+                          ) : (
+                            <Badge tone="warning">
+                              {att.status === 'berjalan' ? 'Berjalan' : 'Menunggu penilaian guru'}
                             </Badge>
-                          </div>
+                          )}
                         </div>
                         <Button
                           size="sm"
@@ -126,7 +146,7 @@ export const SiswaLatihanScreen: React.FC = () => {
                             setActiveTab('tinjauan');
                           }}
                         >
-                          Pembahasan
+                          {visibility.canSeeReview ? 'Pembahasan' : 'Lihat Status'}
                         </Button>
                       </div>
                     }
@@ -153,7 +173,7 @@ export const SiswaLatihanScreen: React.FC = () => {
               const quizAttempts = myAttempts.filter((a) => a.quizId === qz.id);
               const attemptsLeft = qz.attemptsAllowed - quizAttempts.length;
               const hasInProgress = quizAttempts.some((a) => a.status === 'berjalan');
-              const approvedQuestionCount = filterApprovedStudentQuestions(qz.questions || []).length;
+              const approvedQuestionCount = getGradableQuestions(qz).length;
 
               return (
                 <Card key={qz.id} padding="md" className="flex flex-col justify-between space-y-4">

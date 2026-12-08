@@ -85,7 +85,6 @@ export const GuruNilaiScreen: React.FC = () => {
     const header = [
       'NIM',
       'Nama Mahasiswa',
-      'Level HSK',
       ...activeQuizzes.map((q) => `${q.title} (%)`),
       'Rata-rata (%)',
     ];
@@ -101,7 +100,7 @@ export const GuruNilaiScreen: React.FC = () => {
         scores.length > 0
           ? String(Math.round(scores.reduce((a, b) => a + b, 0) / scores.length))
           : '-';
-      return [stu.nim, stu.name, stu.hskLevel, ...cols, avg];
+      return [stu.nim, stu.name, ...cols, avg];
     });
     downloadCsv(`hanly-buku-nilai-${todayStr()}.csv`, [header, ...rows]);
     showToast('CSV Buku Nilai berhasil diunduh.');
@@ -227,7 +226,7 @@ export const GuruNilaiScreen: React.FC = () => {
                       <div className="min-w-0">
                         <p className="font-semibold text-sm text-ink truncate">{stu.name}</p>
                         <p className="text-xs text-ink-muted truncate">
-                          NIM {stu.nim} · {stu.hskLevel}
+                          NIM {stu.nim}
                         </p>
                       </div>
                     </div>
@@ -390,10 +389,14 @@ export const GuruNilaiScreen: React.FC = () => {
             attempt={inspectingAttempt}
             student={inspectedStudent}
             userRole="guru"
-            onGradeSubmit={(fb, opts) => {
-              dbActions.gradeAttempt(inspectingAttempt.id, fb, true, opts);
-              showToast('Nilai berhasil diperbarui dan disinkronkan.');
-              setInspectingAttemptId(null);
+            onGradeSubmit={(fb, opts, releaseToStudent = true) => {
+              dbActions.gradeAttempt(inspectingAttempt.id, fb, releaseToStudent, opts);
+              if (releaseToStudent) {
+                showToast('Nilai berhasil dirilis ke siswa.');
+                setInspectingAttemptId(null);
+              } else {
+                showToast('Nilai tersimpan sebagai draf penilaian guru.');
+              }
             }}
           />
         )}

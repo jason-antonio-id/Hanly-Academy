@@ -53,7 +53,6 @@ export const PenilaianStudentModal: React.FC<PenilaianStudentModalProps> = ({
             <Avatar name={student.name} size="lg" />
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge tone="primary">{student.hskLevel}</Badge>
                 <span className="text-xs font-medium text-ink-muted">NIM: {student.nim}</span>
               </div>
               <h3 className="text-base font-semibold text-ink truncate">

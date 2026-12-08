@@ -62,20 +62,23 @@ function mapSharedDocRow(
   const target = buildTarget(row.target_mode, row.class_ids, row.student_ids);
 
   if (row.collection === 'material') {
+    const resolvedId =
+      typeof data.id === 'string' && data.id.startsWith('sim-') ? data.id : row.id;
     out.materials.push({
       ...(data as unknown as MaterialEntity),
-      id: row.id,
+      id: resolvedId,
       target,
       classIds: target.classIds,
       studentIds: target.studentIds,
       status: row.status === 'published' || row.status === 'approved' ? 'published' : 'draft',
     });
-    out.updatedAtByKey[`material:${row.id}`] = row.updated_at;
+    out.updatedAtByKey[`material:${resolvedId}`] = row.updated_at;
   } else if (row.collection === 'agenda') {
     const rawCreatedBy = typeof data.createdBy === 'string' ? data.createdBy.trim() : '';
     const isUuidLike = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawCreatedBy);
     const resolvedId =
-      typeof data.id === 'string' && (data.id.startsWith('rec-') || data.id.startsWith('recag-'))
+      typeof data.id === 'string' &&
+      (data.id.startsWith('rec-') || data.id.startsWith('recag-') || data.id.startsWith('sim-'))
         ? data.id
         : row.id;
     out.agendas.push({
@@ -88,24 +91,31 @@ function mapSharedDocRow(
     });
     out.updatedAtByKey[`agenda:${resolvedId}`] = row.updated_at;
   } else if (row.collection === 'announcement') {
+    const resolvedId =
+      typeof data.id === 'string' && data.id.startsWith('sim-') ? data.id : row.id;
     out.announcements.push({
       ...(data as unknown as AnnouncementEntity),
-      id: row.id,
+      id: resolvedId,
       target,
     });
-    out.updatedAtByKey[`announcement:${row.id}`] = row.updated_at;
+    out.updatedAtByKey[`announcement:${resolvedId}`] = row.updated_at;
   } else if (row.collection === 'lesson_plan') {
+    const resolvedId =
+      typeof data.id === 'string' && data.id.startsWith('sim-') ? data.id : row.id;
     out.lessonPlans.push({
       ...(data as unknown as LessonPlanEntity),
-      id: row.id,
+      id: resolvedId,
     });
-    out.updatedAtByKey[`lesson_plan:${row.id}`] = row.updated_at;
+    out.updatedAtByKey[`lesson_plan:${resolvedId}`] = row.updated_at;
   } else if (row.collection === 'quiz_meta' && data.kind === 'question_bank') {
+    const qbItem = (data.item || {}) as QuestionBankItem;
+    const resolvedId =
+      typeof qbItem.id === 'string' && qbItem.id.startsWith('sim-') ? qbItem.id : row.id;
     out.questionBank.push({
-      ...(data.item as QuestionBankItem),
-      id: row.id,
+      ...qbItem,
+      id: resolvedId,
     });
-    out.updatedAtByKey[`question_bank:${row.id}`] = row.updated_at;
+    out.updatedAtByKey[`question_bank:${resolvedId}`] = row.updated_at;
   }
 }
 
@@ -286,8 +296,17 @@ export async function upsertSharedDocWithConflictCheck(params: {
 
 export async function softDeleteSharedDocInSupabase(docId: string): Promise<void> {
   if (!supabase) return;
-  await supabase
+  const { error } = await supabase
     .from('shared_docs')
     .update({ deleted_at: new Date().toISOString() })
     .eq('id', toPgUuid(docId));
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteAllGuruSharedDocsInSupabase(guruId: string): Promise<void> {
+  if (!supabase || !guruId) return;
+  const { error } = await supabase.from('shared_docs').delete().eq('author_id', guruId);
+  if (error) {
+    throw new Error(`Gagal menghapus materi dan dokumen bersama: ${error.message}`);
+  }
 }

@@ -354,10 +354,11 @@ export async function upsertClassToSupabase(cls: ClassEntity, ownerId: string): 
 
 export async function softDeleteClassInSupabase(classId: string): Promise<void> {
   if (!supabase) return;
-  await supabase
+  const { error } = await supabase
     .from('classes')
     .update({ deleted_at: new Date().toISOString() })
     .eq('id', toPgUuid(classId));
+  if (error) throw new Error(error.message);
 }
 
 export async function upsertAttendanceToSupabase(rec: AttendanceRecord): Promise<void> {
@@ -388,4 +389,39 @@ export async function updateOwnProfileInSupabase(
 ): Promise<void> {
   if (!supabase) return;
   await supabase.from('profiles').update(patch).eq('id', userId);
+}
+
+export async function deleteAllGuruClassesInSupabase(guruId: string): Promise<void> {
+  if (!supabase || !guruId) return;
+  const { data: classes, error: cFetchErr } = await supabase
+    .from('classes')
+    .select('id, deleted_at')
+    .eq('owner_id', guruId);
+  if (cFetchErr) {
+    throw new Error(`Gagal membaca daftar kelas: ${cFetchErr.message}`);
+  }
+
+  const activeClassIds = (classes || []).filter((c) => !c.deleted_at).map((c) => c.id);
+  if (activeClassIds.length > 0) {
+    const { error: attErr } = await supabase
+      .from('attendance')
+      .delete()
+      .in('class_id', activeClassIds);
+    if (attErr) {
+      throw new Error(`Gagal menghapus presensi kelas: ${attErr.message}`);
+    }
+
+    const { error: memErr } = await supabase
+      .from('class_members')
+      .delete()
+      .in('class_id', activeClassIds);
+    if (memErr) {
+      throw new Error(`Gagal menghapus keanggotaan kelas: ${memErr.message}`);
+    }
+  }
+
+  const { error: cDelErr } = await supabase.from('classes').delete().eq('owner_id', guruId);
+  if (cDelErr) {
+    throw new Error(`Gagal menghapus kelas: ${cDelErr.message}`);
+  }
 }

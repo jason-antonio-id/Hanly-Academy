@@ -1,6 +1,7 @@
 import { FlashcardEntity, FlashcardType } from './types';
 import { getDbSnapshot, persistDb } from './persistence';
 import { addDays, toLocalDateStr, todayStr } from '../lib/date';
+import { clearTombstone, markTombstone } from '../lib/supabase/repos/syncTombstones';
 
 export type Sm2Rating = 0 | 1 | 2 | 3; // 0=Lagi, 1=Sulit, 2=Baik, 3=Mudah
 
@@ -170,6 +171,7 @@ export function addFlashcard(data: {
     createdAt: todayStr(),
   };
 
+  clearTombstone('flashcard', newCard.id);
   persistDb({ ...db, flashcards: [newCard, ...list] });
   return newCard;
 }
@@ -253,6 +255,7 @@ export function reviewFlashcard(cardId: string, rating: Sm2Rating) {
 }
 
 export function deleteFlashcard(cardId: string) {
+  markTombstone('flashcard', cardId);
   const db = getDbSnapshot();
   const flashcards = (db.flashcards || []).filter((c) => c.id !== cardId);
   persistDb({ ...db, flashcards });

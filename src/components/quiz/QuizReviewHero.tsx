@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AttemptEntity, QuizEntity, StudentEntity } from '../../store/db';
+import { AttemptEntity, getAttemptVisibility, QuizEntity, StudentEntity } from '../../store/db';
 import { Avatar } from '../Branding';
 import { Badge, Card } from '../ui';
 import { AiBadge, AiTransparencySheet } from '../ai/AiTransparencySheet';
@@ -24,6 +24,52 @@ export const QuizReviewHero: React.FC<QuizReviewHeroProps> = ({
   userRole = 'siswa',
 }) => {
   const [showTransparency, setShowTransparency] = useState(false);
+
+  const visibility =
+    userRole === 'guru'
+      ? { canSeeScore: true, canSeeReview: true }
+      : getAttemptVisibility(attempt, quiz);
+
+  if (!visibility.canSeeScore) {
+    return (
+      <Card tone="soft" padding="lg" className="space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-2 max-w-xl">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Badge tone="warning">Menunggu Penilaian Guru</Badge>
+              <span className="text-ink-muted font-medium">
+                {quiz.hskLevel} · {quiz.title}
+              </span>
+            </div>
+
+            <h2 className="text-[20px] sm:text-[22px] font-semibold text-ink">
+              Jawaban Kamu Sudah Diterima
+            </h2>
+
+            <p className="text-sm text-ink-muted leading-relaxed">
+              Nilai akhir dan pembahasan akan tersedia setelah guru selesai memeriksa dan merilis hasil evaluasi ini.
+            </p>
+          </div>
+
+          <Card padding="md" className="shrink-0 space-y-1.5 text-xs min-w-[200px]">
+            <p className="text-ink-muted flex justify-between gap-4">
+              <span>Status:</span>
+              <span className="font-medium text-warning">Menunggu rilis nilai</span>
+            </p>
+            <p className="text-ink-muted flex justify-between gap-4">
+              <span>Waktu Pengerjaan:</span>
+              <span className="font-medium text-ink">{formatTime(attempt.timeSpentSec || 0)}</span>
+            </p>
+            <p className="text-ink-muted flex justify-between gap-4">
+              <span>Target Lulus:</span>
+              <span className="font-medium text-ink tabular-nums">{quiz.passingGrade}%</span>
+            </p>
+          </Card>
+        </div>
+      </Card>
+    );
+  }
+
   const isPassed = attempt.percentage >= quiz.passingGrade;
 
   return (
@@ -50,9 +96,11 @@ export const QuizReviewHero: React.FC<QuizReviewHeroProps> = ({
 
           <p className="text-sm text-ink-muted leading-relaxed">
             {attempt.feedback ||
-              (attempt.percentage >= 80
-                ? 'Penguasaan tata bahasa dan kosakata sudah sangat baik. Pertahankan ketelitian.'
-                : 'Pelajari pembahasan detail di bawah untuk memperkuat pemahaman.')}
+              (visibility.canSeeReview
+                ? attempt.percentage >= 80
+                  ? 'Penguasaan tata bahasa dan kosakata sudah sangat baik. Pertahankan ketelitian.'
+                  : 'Pelajari pembahasan detail di bawah untuk memperkuat pemahaman.'
+                : 'Skor evaluasi Anda telah tercatat oleh sistem dan pengajar.')}
           </p>
 
           {(attempt.manualAdjustment ||
@@ -114,40 +162,46 @@ export const QuizReviewHero: React.FC<QuizReviewHeroProps> = ({
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-4 border-t border-primary-border">
-        <div className="p-3 bg-surface rounded-xl border border-line flex items-center justify-between">
-          <div>
-            <p className="text-xs text-ink-muted">Menyimak (听力)</p>
-            <p className="text-sm font-semibold text-ink tabular-nums mt-0.5">
-              {attempt.sectionStats?.mendengar?.correct ?? 0} /{' '}
-              {attempt.sectionStats?.mendengar?.total ?? 0} Benar
-            </p>
+      {visibility.canSeeReview ? (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-4 border-t border-primary-border">
+          <div className="p-3 bg-surface rounded-xl border border-line flex items-center justify-between">
+            <div>
+              <p className="text-xs text-ink-muted">Menyimak (听力)</p>
+              <p className="text-sm font-semibold text-ink tabular-nums mt-0.5">
+                {attempt.sectionStats?.mendengar?.correct ?? 0} /{' '}
+                {attempt.sectionStats?.mendengar?.total ?? 0} Benar
+              </p>
+            </div>
+            <span className="material-symbols-outlined text-[20px] text-primary">headphones</span>
           </div>
-          <span className="material-symbols-outlined text-[20px] text-primary">headphones</span>
-        </div>
 
-        <div className="p-3 bg-surface rounded-xl border border-line flex items-center justify-between">
-          <div>
-            <p className="text-xs text-ink-muted">Membaca (阅读)</p>
-            <p className="text-sm font-semibold text-ink tabular-nums mt-0.5">
-              {attempt.sectionStats?.membaca?.correct ?? 0} /{' '}
-              {attempt.sectionStats?.membaca?.total ?? 0} Benar
-            </p>
+          <div className="p-3 bg-surface rounded-xl border border-line flex items-center justify-between">
+            <div>
+              <p className="text-xs text-ink-muted">Membaca (阅读)</p>
+              <p className="text-sm font-semibold text-ink tabular-nums mt-0.5">
+                {attempt.sectionStats?.membaca?.correct ?? 0} /{' '}
+                {attempt.sectionStats?.membaca?.total ?? 0} Benar
+              </p>
+            </div>
+            <span className="material-symbols-outlined text-[20px] text-primary">menu_book</span>
           </div>
-          <span className="material-symbols-outlined text-[20px] text-primary">menu_book</span>
-        </div>
 
-        <div className="p-3 bg-surface rounded-xl border border-line flex items-center justify-between">
-          <div>
-            <p className="text-xs text-ink-muted">Menulis (书写)</p>
-            <p className="text-sm font-semibold text-ink tabular-nums mt-0.5">
-              {attempt.sectionStats?.menulis?.correct ?? 0} /{' '}
-              {attempt.sectionStats?.menulis?.total ?? 0} Benar
-            </p>
+          <div className="p-3 bg-surface rounded-xl border border-line flex items-center justify-between">
+            <div>
+              <p className="text-xs text-ink-muted">Menulis (书写)</p>
+              <p className="text-sm font-semibold text-ink tabular-nums mt-0.5">
+                {attempt.sectionStats?.menulis?.correct ?? 0} /{' '}
+                {attempt.sectionStats?.menulis?.total ?? 0} Benar
+              </p>
+            </div>
+            <span className="material-symbols-outlined text-[20px] text-primary">edit_note</span>
           </div>
-          <span className="material-symbols-outlined text-[20px] text-primary">edit_note</span>
         </div>
-      </div>
+      ) : (
+        <div className="pt-3 border-t border-primary-border text-xs text-ink-muted">
+          Rincian pembahasan dan kunci jawaban tidak ditampilkan sesuai pengaturan pengajar untuk kuis ini.
+        </div>
+      )}
 
       <AiTransparencySheet
         isOpen={showTransparency}

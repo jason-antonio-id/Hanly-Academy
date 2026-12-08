@@ -1,6 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { QuizAudioAttachment } from '../../types';
 import { downloadPrivateFileBlob } from '../../lib/supabase/repos/storageRepo';
+import { isUseServerTtsEnabled } from '../../services/ai/health';
+import {
+  connectElementToBoostedAudio,
+  fetchChineseTtsBlobUrl,
+  getAudioGain,
+  hasMandarinVoiceAvailable,
+  setAudioGain,
+  speakChineseText,
+  stopChineseAudio,
+  subscribeAudioGain,
+  subscribeVoicesChanged,
+} from '../../utils/chineseAudio';
 import { showToast } from '../../utils/toast';
 
 interface ListeningAudioPlayerProps {
@@ -12,6 +24,7 @@ interface ListeningAudioPlayerProps {
   onConsumeReplay?: () => void;
   title?: string;
   externalPlaySignal?: number;
+  onPlaybackStateChange?: (state: 'idle' | 'loading' | 'playing') => void;
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.25] as const;
@@ -47,6 +60,7 @@ export const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
   onConsumeReplay,
   title,
   externalPlaySignal = 0,
+  onPlaybackStateChange,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
@@ -57,6 +71,9 @@ export const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
   const [playbackRate, setPlaybackRate] = useState<(typeof SPEED_OPTIONS)[number]>(1);
   const [isScrubbing, setIsScrubbing] = useState<boolean>(false);
   const [scrubTime, setScrubTime] = useState<number>(0);
+  const [isLoadingAudio, setIsLoadingAudio] = useState<boolean>(false);
+  const [audioGain, setAudioGainState] = useState<number>(() => getAudioGain());
+  const [hasMandarinVoice, setHasMandarinVoice] = useState<boolean>(() => hasMandarinVoiceAvailable());
 
   const isScrubbingRef = useRef<boolean>(false);
   const latestScrubRef = useRef<number>(0);
@@ -65,6 +82,7 @@ export const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
   const ttsStartPerfRef = useRef<number>(0);
   const ttsPlayingRef = useRef<boolean>(false);
   const prevExternalSignalRef = useRef<number>(externalPlaySignal);
+  const pendingTtsFetchRef = useRef<Promise<string | null> | null>(null);
 
   const cleanTts = useMemo(() => ttsText.trim(), [ttsText]);
   const estimatedTtsDuration = useMemo(() => estimateTtsDurationSec(cleanTts), [cleanTts]);
@@ -75,15 +93,28 @@ export const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
       : audioAttachment?.durationSec || estimatedTtsDuration
     : estimatedTtsDuration;
 
+  useEffect(() => {
+    const unsubGain = subscribeAudioGain(setAudioGainState);
+    const unsubVoices = subscribeVoicesChanged(() => {
+      setHasMandarinVoice(hasMandarinVoiceAvailable());
+    });
+    return () => {
+      unsubGain();
+      unsubVoices();
+    };
+  }, []);
+
+  useEffect(() => {
+    onPlaybackStateChange?.(isLoadingAudio ? 'loading' : isPlaying ? 'playing' : 'idle');
+  }, [isLoadingAudio, isPlaying, onPlaybackStateChange]);
+
   const stopTtsEngine = useCallback(() => {
     if (ttsTimerRef.current !== null) {
       window.clearInterval(ttsTimerRef.current);
       ttsTimerRef.current = null;
     }
     ttsPlayingRef.current = false;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopChineseAudio();
   }, []);
 
   // Reset state cleanly whenever switching questions
@@ -94,6 +125,7 @@ export const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
       audioRef.current.currentTime = 0;
     }
     setIsPlaying(false);
+    setIsLoadingAudio(false);
     setHasActiveSession(false);
     setCurrentTime(0);
     setScrubTime(0);
@@ -102,36 +134,49 @@ export const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
     setIsScrubbing(false);
   }, [questionKey, audioAttachment?.blobKey, audioAttachment?.durationSec, stopTtsEngine]);
 
-  // Load blob URL for uploaded audio
+  // Load blob URL for uploaded audio; only preload server TTS when VITE_USE_SERVER_TTS=true
   useEffect(() => {
     let active = true;
     let createdUrl: string | null = null;
     setBlobUrl(null);
 
     if (audioAttachment?.blobKey) {
+      setIsLoadingAudio(true);
+      pendingTtsFetchRef.current = null;
       downloadPrivateFileBlob(audioAttachment.blobKey, audioAttachment.name, 'materials')
         .then((blob) => {
           if (!active || !blob) return;
           createdUrl = URL.createObjectURL(blob);
           setBlobUrl(createdUrl);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (active) setIsLoadingAudio(false);
+        });
+    } else if (cleanTts && isUseServerTtsEnabled()) {
+      const fetchPromise = fetchChineseTtsBlobUrl(cleanTts);
+      pendingTtsFetchRef.current = fetchPromise;
+      void fetchPromise.then((ttsUrl) => {
+        if (!active || !ttsUrl) return;
+        setBlobUrl(ttsUrl);
+      });
+    } else {
+      pendingTtsFetchRef.current = null;
     }
 
     return () => {
       active = false;
+      pendingTtsFetchRef.current = null;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [questionKey, audioAttachment?.blobKey]);
+  }, [questionKey, audioAttachment?.blobKey, audioAttachment?.name, cleanTts]);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => {
       stopTtsEngine();
     };
   }, [stopTtsEngine]);
 
-  // Sync HTMLAudioElement playbackRate
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.playbackRate = playbackRate;
@@ -150,25 +195,24 @@ export const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
       ttsPlayingRef.current = true;
       setIsPlaying(true);
 
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window && cleanTts) {
+      if (cleanTts) {
         const startIdx = Math.min(cleanTts.length - 1, Math.floor(ratio * cleanTts.length));
         const sliceText = cleanTts.slice(Math.max(0, startIdx)) || cleanTts;
-        const utterance = new SpeechSynthesisUtterance(sliceText);
-        utterance.lang = 'zh-CN';
-        utterance.rate = Math.max(0.5, Math.min(1.6, 0.88 * rate));
-        utterance.onend = () => {
-          if (!ttsPlayingRef.current) return;
-          stopTtsEngine();
-          setIsPlaying(false);
-          setHasActiveSession(false);
-          setCurrentTime(0);
-        };
-        utterance.onerror = () => {
-          if (!ttsPlayingRef.current) return;
-          stopTtsEngine();
-          setIsPlaying(false);
-        };
-        window.speechSynthesis.speak(utterance);
+        void speakChineseText(sliceText, {
+          rate: Math.max(0.75, Math.min(1.25, 0.9 * rate)),
+          onEnd: () => {
+            if (!ttsPlayingRef.current) return;
+            stopTtsEngine();
+            setIsPlaying(false);
+            setHasActiveSession(false);
+            setCurrentTime(0);
+          },
+          onError: () => {
+            if (!ttsPlayingRef.current) return;
+            stopTtsEngine();
+            setIsPlaying(false);
+          },
+        });
       }
 
       ttsTimerRef.current = window.setInterval(() => {
@@ -219,17 +263,42 @@ export const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
 
     const startPos = currentTime >= effectiveDuration - 0.15 ? 0 : currentTime;
 
-    if (isBlobMode && audioRef.current) {
+    // Fast synchronous path for built-in Web Speech API when no uploaded audio blob & no server TTS opt-in
+    if (!blobUrl && (!isUseServerTtsEnabled() || audioAttachment?.blobKey)) {
+      if (!audioAttachment?.blobKey) {
+        if (!cleanTts) {
+          showToast('Audio belum tersedia untuk soal ini.');
+          return;
+        }
+        startTtsFrom(startPos, estimatedTtsDuration, playbackRate);
+        return;
+      }
+    }
+
+    let resolvedBlobUrl = blobUrl;
+    if (!resolvedBlobUrl && cleanTts && !audioAttachment?.blobKey && isUseServerTtsEnabled()) {
+      setIsLoadingAudio(true);
       try {
+        resolvedBlobUrl = await (pendingTtsFetchRef.current || fetchChineseTtsBlobUrl(cleanTts));
+        if (resolvedBlobUrl) {
+          setBlobUrl(resolvedBlobUrl);
+        }
+      } finally {
+        setIsLoadingAudio(false);
+      }
+    }
+
+    if (resolvedBlobUrl && audioRef.current) {
+      try {
+        connectElementToBoostedAudio(audioRef.current);
         audioRef.current.currentTime = startPos;
         audioRef.current.playbackRate = playbackRate;
         await audioRef.current.play();
         setIsPlaying(true);
+        return;
       } catch {
         showToast('Gagal memutar berkas audio. Beralih ke suara sistem.');
-        startTtsFrom(startPos, estimatedTtsDuration, playbackRate);
       }
-      return;
     }
 
     if (!cleanTts) {
@@ -240,6 +309,8 @@ export const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
   }, [
     isPlaying,
     isBlobMode,
+    blobUrl,
+    audioAttachment?.blobKey,
     isLimitBlocked,
     maxReplay,
     hasActiveSession,
@@ -253,7 +324,6 @@ export const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
     cleanTts,
   ]);
 
-  // Trigger toggle from parent top-bar icon if requested
   useEffect(() => {
     if (externalPlaySignal !== prevExternalSignalRef.current) {
       prevExternalSignalRef.current = externalPlaySignal;
@@ -345,7 +415,7 @@ export const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
             type="button"
             onClick={handleCycleSpeed}
             aria-label="Kecepatan putar audio"
-            className="min-h-[32px] px-2 rounded-lg bg-surface border border-line text-xs font-medium text-ink hover:border-primary/50 cursor-pointer tabular-nums tap-press"
+            className="min-h-[36px] px-2.5 rounded-lg bg-surface border border-line text-xs font-medium text-ink hover:border-primary/50 cursor-pointer tabular-nums tap-press"
           >
             {playbackRate}x
           </button>
@@ -356,16 +426,16 @@ export const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
         <button
           type="button"
           onClick={() => void handleTogglePlay()}
-          disabled={isLimitBlocked}
-          aria-label={isPlaying ? 'Jeda audio' : 'Putar audio'}
+          disabled={isLimitBlocked || isLoadingAudio}
+          aria-label={isPlaying ? 'Berhenti memutar audio' : isLoadingAudio ? 'Memuat audio' : 'Putar audio'}
           className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer tap-press ${
-            isLimitBlocked
+            isLimitBlocked || isLoadingAudio
               ? 'bg-surface-muted text-ink-subtle cursor-not-allowed'
               : 'bg-primary text-surface hover:bg-primary-dark'
           }`}
         >
-          <span className="material-symbols-outlined text-[22px]">
-            {isPlaying ? 'pause' : 'play_arrow'}
+          <span className={`material-symbols-outlined text-[22px] ${isLoadingAudio ? 'animate-spin' : ''}`}>
+            {isLoadingAudio ? 'progress_activity' : isPlaying ? 'stop' : 'play_arrow'}
           </span>
         </button>
 
@@ -428,11 +498,51 @@ export const ListeningAudioPlayer: React.FC<ListeningAudioPlayerProps> = ({
         </span>
       </div>
 
-      <p className="text-xs text-ink-subtle">
-        {isLimitBlocked
-          ? 'Kesempatan putar untuk soal ini telah habis.'
-          : 'Geser ke kiri atau kanan pada garis audio untuk melompat ke menit/detik tertentu.'}
-      </p>
+      {isBlobMode ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-line/70">
+          <label className="flex items-center gap-2 text-xs text-ink-muted flex-1 min-w-[200px]">
+            <span className="material-symbols-outlined text-[16px] text-primary shrink-0">
+              graphic_eq
+            </span>
+            <span className="shrink-0">Penguat suara</span>
+            <input
+              type="range"
+              min={0}
+              max={300}
+              step={10}
+              value={Math.round(audioGain * 100)}
+              onChange={(e) => {
+                const next = setAudioGain(Number(e.target.value) / 100);
+                setAudioGainState(next);
+              }}
+              aria-label="Penguat volume audio"
+              className="flex-1 accent-primary cursor-pointer"
+            />
+            <span className="font-semibold text-ink tabular-nums w-10 text-right">
+              {Math.round(audioGain * 100)}%
+            </span>
+          </label>
+        </div>
+      ) : (
+        <p className="text-xs text-ink-muted">
+          {isLimitBlocked
+            ? 'Kesempatan putar untuk soal ini telah habis.'
+            : isLoadingAudio
+            ? 'Memuat audio soal...'
+            : isPlaying
+            ? 'Memutar pelafalan Mandarin. Naikkan volume perangkat jika kurang terdengar.'
+            : 'Naikkan volume perangkat bila suara sistem terasa pelan.'}
+        </p>
+      )}
+
+      {!isBlobMode && !hasMandarinVoice && (
+        <div className="p-2.5 rounded-lg bg-warning-soft border border-warning-border text-xs text-ink space-y-1">
+          <p className="font-semibold text-ink">Suara Bahasa Mandarin (zh-CN) belum terpasang di perangkat</p>
+          <p className="text-ink-muted leading-relaxed">
+            Android: Setelan &rarr; Manajemen Umum / Aksesibilitas &rarr; Output Teks-ke-ucapan &rarr; Unduh data suara Chinese (Tiongkok). iOS/iPadOS: Pengaturan &rarr; Aksesibilitas &rarr; Konten Lisan &rarr; Suara &rarr; Tionghoa (Daratan).
+          </p>
+        </div>
+      )}
     </div>
   );
 };

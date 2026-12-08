@@ -20,6 +20,12 @@ export type DatabaseFunctions = {
     };
     Returns: Json;
   };
+  get_student_attempts_safe: {
+    Args: {
+      p_limit?: number;
+    };
+    Returns: Json;
+  };
   verify_certificate: { Args: { p_serial: string }; Returns: Json };
   live_start: { Args: { p_quiz_id: string; p_class_id?: string | null; p_settings?: Json }; Returns: Json };
   live_join: { Args: { p_code: string; p_display_name?: string | null }; Returns: Json };

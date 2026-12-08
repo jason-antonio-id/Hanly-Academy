@@ -5,6 +5,7 @@ import { buildAudienceFromTarget } from './notifications';
 import { cancelClassDate } from './classes';
 import { nowDateTimeStr, todayStr, parseLocalDate, getWeekdayNameID } from '../lib/date';
 import { createUniqueId } from '../lib/id';
+import { clearTombstone, markTombstone } from '../lib/supabase/repos/syncTombstones';
 
 export function saveAgenda(agendaData: Omit<AgendaEntity, 'id'> & { id?: string }): AgendaEntity {
   const db = getDbSnapshot();
@@ -109,6 +110,7 @@ export function saveAgenda(agendaData: Omit<AgendaEntity, 'id'> & { id?: string 
     ...db.notifications,
   ];
 
+  clearTombstone('agenda', saved.id);
   persistDb({ ...db, agendas, notifications });
   return saved;
 }
@@ -429,6 +431,7 @@ export function cancelAgendaWeekday(
 }
 
 export function deleteAgenda(agendaId: string) {
+  markTombstone('agenda', agendaId);
   const db = getDbSnapshot();
   const agendas = db.agendas.filter((a) => a.id !== agendaId);
   persistDb({ ...db, agendas });
@@ -451,11 +454,13 @@ export function saveStudentNote(
     studentNotes = [saved, ...db.studentNotes];
   }
 
+  clearTombstone('note', saved.id);
   persistDb({ ...db, studentNotes });
   return saved;
 }
 
 export function deleteStudentNote(noteId: string) {
+  markTombstone('note', noteId);
   const db = getDbSnapshot();
   const studentNotes = db.studentNotes.filter((n) => n.id !== noteId);
   persistDb({ ...db, studentNotes });
@@ -492,9 +497,9 @@ export function saveTeacherNote(
         { label: 'Kategori', value: saved.category },
         { label: 'Tanggal', value: todayStr() },
       ],
-      actions: [{ label: 'Buka Catatan', link: '/siswa/catatan' }],
+      actions: [{ label: 'Buka Catatan', link: `/siswa/catatan?buka=${encodeURIComponent(saved.id)}` }],
       type: 'pesan',
-      link: '/siswa/catatan',
+      link: `/siswa/catatan?buka=${encodeURIComponent(saved.id)}`,
       relatedType: 'teacher_note',
       relatedId: saved.id,
       createdAt: nowDateTimeStr(),
@@ -502,11 +507,13 @@ export function saveTeacherNote(
     });
   }
 
+  clearTombstone('note', saved.id);
   persistDb({ ...db, teacherNotes, notifications });
   return saved;
 }
 
 export function deleteTeacherNote(noteId: string) {
+  markTombstone('note', noteId);
   const db = getDbSnapshot();
   const teacherNotes = db.teacherNotes.filter((n) => n.id !== noteId);
   persistDb({ ...db, teacherNotes });

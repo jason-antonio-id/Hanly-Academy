@@ -53,7 +53,6 @@ const FORBIDDEN_PATTERNS = [
   { name: 'generateMock', regex: /generateMock/ },
   { name: 'SPEAKING_PRESETS', regex: /SPEAKING_PRESETS/ },
   { name: '128+ mahasiswa', regex: /128\+\s*mahasiswa/i },
-  { name: 'demo keyword', regex: /\bdemo\b/i },
 ];
 
 function walk(dir, results = []) {

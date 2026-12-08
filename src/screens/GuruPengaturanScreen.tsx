@@ -8,8 +8,10 @@ import {
   EDUCATION_LEVEL_LABELS,
   EducationLevel,
 } from '../store/db';
+import { wipeAllHanlyData } from '../store/persistence';
 import { AccessibilitySettingsCard } from '../components/settings/AccessibilitySettingsCard';
 import { AiDiagnosticsPanel } from '../components/ai/AiDiagnosticsPanel';
+import { AiSimulationBanner } from '../components/ai/AiSimulationBanner';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { StudentCareActions } from '../config/contact';
 import { showToast } from '../utils/toast';
@@ -80,6 +82,8 @@ export const GuruPengaturanScreen: React.FC = () => {
 
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [confirmWipeAll, setConfirmWipeAll] = useState(false);
+  const [wipingAllData, setWipingAllData] = useState(false);
 
   const userKey = user?.email || user?.id || 'default';
 
@@ -175,6 +179,17 @@ export const GuruPengaturanScreen: React.FC = () => {
     }
   };
 
+  const handleWipeAllData = async () => {
+    setWipingAllData(true);
+    try {
+      await wipeAllHanlyData();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menghapus semua data.');
+      setWipingAllData(false);
+      setConfirmWipeAll(false);
+    }
+  };
+
   return (
     <div className="space-y-5 max-w-4xl pb-8">
       <PageHeader
@@ -212,7 +227,9 @@ export const GuruPengaturanScreen: React.FC = () => {
           {aiSubTab === 'diagnostik' ? (
             <AiDiagnosticsPanel />
           ) : (
-            <Card padding="lg" className="space-y-5">
+            <div className="space-y-4">
+              <AiSimulationBanner role="guru" userId={user?.id || 'guru'} compact />
+              <Card padding="lg" className="space-y-5">
               <h2 className="text-base font-semibold text-ink border-b border-line pb-3">
                 Pengaturan Asisten AI Guru
               </h2>
@@ -285,6 +302,7 @@ export const GuruPengaturanScreen: React.FC = () => {
                 </Button>
               </div>
             </Card>
+            </div>
           )}
         </div>
       )}
@@ -571,14 +589,51 @@ export const GuruPengaturanScreen: React.FC = () => {
         </form>
       )}
 
+      <Card padding="lg" className="space-y-3 border-danger-border bg-danger-soft/30">
+        <div className="flex items-start gap-3">
+          <span className="material-symbols-outlined text-[20px] text-danger shrink-0 mt-0.5">
+            delete_sweep
+          </span>
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold text-ink">Zona Bahaya: Hapus Semua Data</h3>
+            <p className="text-xs text-ink-muted leading-relaxed">
+              Membersihkan seluruh kelas, jadwal, materi, kuis, nilai, notifikasi, pesan chat, dan cache offline hingga aplikasi kembali ke keadaan kosong bersih. Akun login Anda tetap aman.
+            </p>
+          </div>
+        </div>
+        <div className="flex justify-end">
+          <Button
+            variant="danger"
+            icon="delete_forever"
+            disabled={wipingAllData}
+            onClick={() => setConfirmWipeAll(true)}
+          >
+            {wipingAllData ? 'Menghapus...' : 'Hapus Semua Data'}
+          </Button>
+        </div>
+      </Card>
+
       <ConfirmModal
         isOpen={confirmDeleteAccount}
         title="Hapus Akun & Data Secara Permanen?"
         message="Seluruh data akun pengajar Anda akan dihapus permanen dan Anda akan keluar dari aplikasi."
         confirmLabel={deletingAccount ? 'Menghapus...' : 'Ya, Hapus Akun Saya'}
+        confirming={deletingAccount}
         variant="danger"
         onCancel={() => setConfirmDeleteAccount(false)}
         onConfirm={handleDeleteAccount}
+      />
+
+      <ConfirmModal
+        isOpen={confirmWipeAll}
+        title="Hapus Semua Data Aplikasi?"
+        message="Seluruh kelas, jadwal, materi, kuis, riwayat percobaan, pesan, notifikasi, serta berkas penyimpanan milik pengajar akan dihapus permanen dan aplikasi akan dimuat ulang ke keadaan kosong."
+        confirmLabel={wipingAllData ? 'Menghapus Semua Data...' : 'Hapus Semua Data'}
+        confirming={wipingAllData}
+        requireTypedText="HAPUS"
+        variant="danger"
+        onCancel={() => setConfirmWipeAll(false)}
+        onConfirm={handleWipeAllData}
       />
     </div>
   );

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useDb, getStudentAttendanceStats } from '../store/db';
+import { useDb, getAttemptVisibility, getStudentAttendanceStats } from '../store/db';
 import { useAuth } from '../context/AuthContext';
 import { showToast } from '../utils/toast';
 import { CertificateDocument } from '../components/CertificateDocument';
@@ -35,12 +35,12 @@ export const SiswaSertifikatScreen: React.FC = () => {
     const classQuizIds = new Set(
       quizzes.filter((q) => q.classIds.includes(activeCert.classId)).map((q) => q.id)
     );
-    const gradedAttempts = attempts.filter(
-      (a) =>
-        a.studentId === currentStudent.id &&
-        a.status === 'dinilai' &&
-        (classQuizIds.size === 0 || classQuizIds.has(a.quizId))
-    );
+    const gradedAttempts = attempts.filter((a) => {
+      if (a.studentId !== currentStudent.id) return false;
+      if (classQuizIds.size > 0 && !classQuizIds.has(a.quizId)) return false;
+      const quiz = quizzes.find((q) => q.id === a.quizId);
+      return getAttemptVisibility(a, quiz).canSeeScore;
+    });
     return gradedAttempts.map((a) => {
       const quiz = quizzes.find((q) => q.id === a.quizId);
       return {

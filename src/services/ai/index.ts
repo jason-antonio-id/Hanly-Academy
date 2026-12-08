@@ -8,3 +8,7 @@ export * from './validatorsWave2';
 export * from './cache';
 export * from './gateway';
 export * from './gatewayWave2';
+export * from './simulationData';
+export * from './gatewaySimulation';
+export * from './simulationPackage';
+export * from './health';

@@ -318,3 +318,51 @@ export async function fanoutNotificationRpc(params: {
   if (error) throw new Error(error.message);
   return typeof data === 'number' ? data : 0;
 }
+
+export async function deleteNotificationInSupabase(notificationId: string): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase
+    .from('notifications')
+    .delete()
+    .eq('id', toPgUuid(notificationId));
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteAllGuruCommsInSupabase(guruId: string): Promise<void> {
+  if (!supabase || !guruId) return;
+
+  const { data: threads, error: tFetchErr } = await supabase
+    .from('chat_threads')
+    .select('id')
+    .eq('teacher_id', guruId);
+  if (tFetchErr) {
+    throw new Error(`Gagal membaca utas chat: ${tFetchErr.message}`);
+  }
+
+  const threadIds = (threads || []).map((t) => t.id);
+  if (threadIds.length > 0) {
+    const { error: msgErr } = await supabase
+      .from('chat_messages')
+      .delete()
+      .in('thread_id', threadIds);
+    if (msgErr) {
+      throw new Error(`Gagal menghapus pesan chat: ${msgErr.message}`);
+    }
+
+    const { error: threadErr } = await supabase
+      .from('chat_threads')
+      .delete()
+      .eq('teacher_id', guruId);
+    if (threadErr) {
+      throw new Error(`Gagal menghapus utas chat: ${threadErr.message}`);
+    }
+  }
+
+  const { error: notifErr } = await supabase
+    .from('notifications')
+    .delete()
+    .or(`recipient_id.eq.${guruId},sender_id.eq.${guruId}`);
+  if (notifErr) {
+    throw new Error(`Gagal menghapus notifikasi: ${notifErr.message}`);
+  }
+}

@@ -1,3 +1,4 @@
+import { evaluateXiaoBaoText, OFF_TOPIC_SESSION_TITLE } from '../../lib/xiaoBaoGuard';
 import { nowDateTimeStr } from '../../lib/date';
 import { createUniqueId } from '../../lib/id';
 import { getAccessToken } from '../../lib/supabase/client';
@@ -20,6 +21,12 @@ import type {
   AiVisionInput,
   AiVisionOutput,
 } from './wave2Types';
+import { isAiDemoMode } from './health';
+import {
+  runSimulatedSpeechAnalysis,
+  runSimulatedVisionAnalysis,
+  streamSimulatedAiChat,
+} from './gatewaySimulation';
 
 export interface Wave2TransportDeps {
   getMode: () => AiMode;
@@ -139,6 +146,9 @@ export function createWave2GatewayMethods(deps: Wave2TransportDeps) {
           recoverable: false,
         });
       }
+      if (isAiDemoMode()) {
+        return runSimulatedSpeechAnalysis(input, { teacherId: options?.studentId || input.pseudonymId });
+      }
       return runStudentAi<AiSpeechOutput>({
         feature: 'speech_analyze',
         consentKey: 'speakingCoach',
@@ -171,6 +181,22 @@ export function createWave2GatewayMethods(deps: Wave2TransportDeps) {
           .slice(0, 6)
           .map((c) => ({ ...c, text: c.text.slice(0, 800) })),
       };
+      if (isAiDemoMode()) {
+        const startedAt = Date.now();
+        const data = await streamSimulatedAiChat({ input: trimmedInput, signal: options?.signal });
+        return {
+          data,
+          meta: {
+            runId: createUniqueId('sim-tutor'),
+            mode: 'server',
+            model: `${deps.defaultModel} (simulasi)`,
+            promptVersion: PROMPT_VERSION,
+            outputHash: deterministicHash(JSON.stringify(data)),
+            fromCache: false,
+            durationMs: Date.now() - startedAt,
+          },
+        };
+      }
       const citations = trimmedInput.contextChunks.map((c) => c.title);
       return runStudentAi<AiTutorOutput>({
         feature: 'tutor_chat',
@@ -210,6 +236,9 @@ export function createWave2GatewayMethods(deps: Wave2TransportDeps) {
           { recoverable: false }
         );
       }
+      if (isAiDemoMode()) {
+        return runSimulatedVisionAnalysis(input, { teacherId: options?.studentId || input.pseudonymId });
+      }
       return runStudentAi<AiVisionOutput>({
         feature: 'vision_analyze',
         consentKey: 'fotoKata',
@@ -234,6 +263,8 @@ export function createWave2GatewayMethods(deps: Wave2TransportDeps) {
 }
 
 export function buildLocalSessionTitle(firstUserPrompt: string): string {
+  const guard = evaluateXiaoBaoText(firstUserPrompt);
+  if (!guard.allowed) return OFF_TOPIC_SESSION_TITLE;
   const cleaned = firstUserPrompt
     .replace(/[\r\n]+/g, ' ')
     .replace(/[?!.,:;"'()[\]]+/g, ' ')
@@ -246,6 +277,7 @@ export function buildLocalSessionTitle(firstUserPrompt: string): string {
 
 export async function requestSessionTitle(firstMessage: string, role: 'siswa' | 'guru'): Promise<string> {
   const fallback = buildLocalSessionTitle(firstMessage);
+  if (isAiDemoMode()) return fallback;
   const token = await getAccessToken();
   if (!token) return fallback;
   try {
@@ -273,6 +305,9 @@ export async function streamServerAiChat(params: {
   signal?: AbortSignal;
   onToken: (accumulatedText: string) => void;
 }): Promise<AiTutorOutput> {
+  if (isAiDemoMode()) {
+    return streamSimulatedAiChat(params);
+  }
   const trimmed: AiTutorInput = {
     ...params.input,
     turns: params.input.turns.slice(-6),

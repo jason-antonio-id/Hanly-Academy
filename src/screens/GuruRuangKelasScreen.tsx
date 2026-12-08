@@ -466,7 +466,7 @@ export const GuruRuangKelasScreen: React.FC = () => {
                           {st.hanzi && <span className="text-xs text-ink-muted font-chinese">({st.hanzi})</span>}
                         </span>
                       }
-                      subtitle={[st.univ, st.hskLevel].filter(Boolean).join(' · ') || 'Mahasiswa Terdaftar'}
+                      subtitle={st.univ || 'Mahasiswa Terdaftar'}
                       trailing={
                         <button
                           type="button"

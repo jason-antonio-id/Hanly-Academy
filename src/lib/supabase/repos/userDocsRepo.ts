@@ -88,31 +88,32 @@ export async function fetchUserDocsAndGovernance(
 
   for (const row of uDocs || []) {
     const d = (row.data && typeof row.data === 'object' ? row.data : {}) as Record<string, unknown>;
+    const resolvedId = typeof d.id === 'string' && d.id.startsWith('sim-') ? d.id : row.id;
     if (row.collection === 'note') {
       if (d.kind === 'teacher_note') {
-        bundle.teacherNotes.push({ ...(d as unknown as TeacherNoteEntity), id: row.id });
+        bundle.teacherNotes.push({ ...(d as unknown as TeacherNoteEntity), id: resolvedId });
       } else {
-        bundle.studentNotes.push({ ...(d as unknown as StudentNoteEntity), id: row.id });
+        bundle.studentNotes.push({ ...(d as unknown as StudentNoteEntity), id: resolvedId });
       }
     } else if (row.collection === 'flashcard') {
-      bundle.flashcards.push({ ...(d as unknown as FlashcardEntity), id: row.id });
+      bundle.flashcards.push({ ...(d as unknown as FlashcardEntity), id: resolvedId });
     } else if (row.collection === 'tutor_session') {
       bundle.tutorSessions.push({
         ...(d as unknown as TutorChatSession),
-        id: row.id,
+        id: resolvedId,
         ownerId: row.owner_id,
         sharedWithTeacher: Boolean(row.shared_with_teacher_id),
       });
     } else if (row.collection === 'tutor_message') {
       bundle.tutorMessages.push({
         ...(d as unknown as TutorChatMessage),
-        id: row.id,
+        id: resolvedId,
         ownerId: row.owner_id,
       });
     } else if (row.collection === 'speaking_summary') {
       bundle.speakingRecords.push({
         ...(d as unknown as SpeakingPracticeRecord),
-        id: row.id,
+        id: resolvedId,
         studentId: row.owner_id,
         sharedWithTeacher: Boolean(row.shared_with_teacher_id),
       });
@@ -225,7 +226,7 @@ export async function upsertUserDocToSupabase(params: {
   sharedWithTeacherId?: string | null;
 }): Promise<void> {
   if (!supabase) return;
-  await supabase.from('user_docs').upsert(
+  const { error } = await supabase.from('user_docs').upsert(
     {
       id: toPgUuid(params.id),
       owner_id: params.ownerId,
@@ -235,14 +236,16 @@ export async function upsertUserDocToSupabase(params: {
     },
     { onConflict: 'id' }
   );
+  if (error) throw new Error(error.message);
 }
 
 export async function softDeleteUserDocInSupabase(docId: string): Promise<void> {
   if (!supabase) return;
-  await supabase
+  const { error } = await supabase
     .from('user_docs')
     .update({ deleted_at: new Date().toISOString() })
     .eq('id', toPgUuid(docId));
+  if (error) throw new Error(error.message);
 }
 
 export async function upsertConsentToSupabase(params: {

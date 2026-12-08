@@ -251,6 +251,37 @@ export function checkQuestionQualityGates(
         issues.push('Kalimat rumpang harus memiliki tepat satu tanda ____.');
       }
     }
+
+    const correctOpt = opts[q.correctIndex];
+    const explText = (q.explanation || '').trim();
+    if (correctOpt && explText) {
+      const expectedLetter = String.fromCharCode(65 + q.correctIndex);
+      const letterMatches = Array.from(explText.matchAll(/\b(?:opsi|pilihan|jawaban)\s+([A-D])\b/gi)).map((m) =>
+        m[1].toUpperCase()
+      );
+      if (letterMatches.length > 0 && !letterMatches.includes(expectedLetter)) {
+        issues.push(`Pembahasan merujuk ke Opsi ${letterMatches[0]}, bukan kunci Opsi ${expectedLetter}.`);
+      }
+
+      const correctKey = correctOpt.text.trim();
+      const mentionsCorrect = correctKey.length >= 2 && explText.toLowerCase().includes(correctKey.toLowerCase());
+      if (correctKey.length >= 2 && !mentionsCorrect) {
+        const wrongCited = opts.find((opt, idx) => {
+          if (idx === q.correctIndex) return false;
+          const candidate = opt.text.trim();
+          if (candidate.length < 2 || candidate === correctKey) return false;
+          const isCjk = /[\u4e00-\u9fff]/.test(candidate);
+          if (isCjk) return explText.includes(candidate);
+          return (
+            explText.includes(`"${candidate}"`) ||
+            explText.includes(`'${candidate}'`)
+          );
+        });
+        if (wrongCited) {
+          issues.push('Pembahasan tidak selaras dengan kunci jawaban yang dipilih.');
+        }
+      }
+    }
   } else if (kind === 'arrange_words') {
     if (!q.arrangedWords || q.arrangedWords.length < 3) {
       issues.push('Soal susun kalimat memerlukan minimal 3 potongan kata.');
@@ -279,6 +310,52 @@ export function checkQuestionQualityGates(
     passed: issues.length === 0,
     issues,
   };
+}
+
+function resolveCorrectIndex(item: Record<string, unknown>, options: QuizOption[]): number {
+  if (options.length === 0) return 0;
+  const maxIdx = options.length - 1;
+
+  const raw = item.correctIndex;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const rounded = Math.round(raw);
+    if (rounded >= 0 && rounded <= maxIdx) return rounded;
+    return Math.max(0, Math.min(maxIdx, rounded));
+  }
+
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim().toUpperCase();
+    const letterMatch = trimmed.match(/^(?:OPSI\s+|PILIHAN\s+)?([A-D])$/);
+    if (letterMatch) {
+      const idx = letterMatch[1].charCodeAt(0) - 65;
+      if (idx >= 0 && idx <= maxIdx) return idx;
+    }
+    if (/^-?\d+$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (parsed >= 0 && parsed <= maxIdx) return parsed;
+      if (parsed === options.length) return maxIdx;
+      return Math.max(0, Math.min(maxIdx, parsed));
+    }
+  }
+
+  const ansRaw = typeof item.correctAnswer === 'string' ? item.correctAnswer.trim() : '';
+  if (ansRaw) {
+    const ansUpper = ansRaw.toUpperCase();
+    const ansLetter = ansUpper.match(/^(?:OPSI\s+|PILIHAN\s+)?([A-D])$/);
+    if (ansLetter) {
+      const idx = ansLetter[1].charCodeAt(0) - 65;
+      if (idx >= 0 && idx <= maxIdx) return idx;
+    }
+    const ansLower = ansRaw.toLowerCase();
+    const matchedIdx = options.findIndex(
+      (o) =>
+        o.text.trim().toLowerCase() === ansLower ||
+        o.pinyin.trim().toLowerCase() === ansLower
+    );
+    if (matchedIdx >= 0) return matchedIdx;
+  }
+
+  return 0;
 }
 
 export function parseAndValidateQuestionsBatch(
@@ -324,7 +401,14 @@ export function parseAndValidateQuestionsBatch(
       })
       .filter((o): o is QuizOption => Boolean(o));
 
-    const correctIndex = Math.max(0, Math.min(Math.max(0, options.length - 1), Number(item.correctIndex || 0)));
+    const correctIndex = resolveCorrectIndex(item, options);
+    const sentencePinyin = String(item.sentencePinyin || item.stemPinyin || '').trim();
+    let acceptedPinyin = Array.isArray(item.acceptedPinyin)
+      ? item.acceptedPinyin.map((p) => String(p).trim()).filter(Boolean)
+      : undefined;
+    if (questionKind === 'pinyin_type' && (!acceptedPinyin || acceptedPinyin.length === 0) && sentencePinyin) {
+      acceptedPinyin = Array.from(new Set([sentencePinyin, sentencePinyin.replace(/\s+/g, '')])).filter(Boolean);
+    }
 
     const question: QuizQuestion = {
       id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : undefined,
@@ -332,7 +416,7 @@ export function parseAndValidateQuestionsBatch(
       type: String(item.type || (questionKind === 'listening' ? 'Menyimak' : 'Tata Bahasa')).trim(),
       questionKind,
       sentenceChinese: String(item.sentenceChinese || item.stemHanzi || '').trim(),
-      sentencePinyin: String(item.sentencePinyin || item.stemPinyin || '').trim(),
+      sentencePinyin,
       fullSentenceSpeech: typeof item.fullSentenceSpeech === 'string' ? item.fullSentenceSpeech.trim() : undefined,
       ttsText: typeof item.ttsText === 'string' ? item.ttsText.trim() : undefined,
       translation: typeof item.translation === 'string' ? item.translation.trim() : '',
@@ -341,9 +425,7 @@ export function parseAndValidateQuestionsBatch(
       arrangedWords: Array.isArray(item.arrangedWords)
         ? item.arrangedWords.map((w) => String(w).trim()).filter(Boolean)
         : undefined,
-      acceptedPinyin: Array.isArray(item.acceptedPinyin)
-        ? item.acceptedPinyin.map((p) => String(p).trim()).filter(Boolean)
-        : undefined,
+      acceptedPinyin,
       points: Math.max(5, Math.min(50, Number(item.points || 10))),
       difficulty: typeof item.difficulty === 'string' ? item.difficulty.trim() : 'medium',
       explanation: String(item.explanation || '').trim(),

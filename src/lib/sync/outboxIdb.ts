@@ -25,7 +25,8 @@ export interface OutboxMutationItem {
     | 'class_occurrence_cancelled'
     | 'agenda_cancelled'
     | 'agenda_occurrence_cancelled'
-    | 'agenda_weekday_cancelled';
+    | 'agenda_weekday_cancelled'
+    | 'attempt_released';
   eventMeta?: { cancelledDate?: string; cancelledWeekday?: number };
 }
 

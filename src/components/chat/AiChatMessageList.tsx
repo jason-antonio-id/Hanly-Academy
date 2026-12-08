@@ -291,14 +291,22 @@ export const AiChatMessageList: React.FC<AiChatMessageListProps> = ({
                       <span className="text-xs font-semibold text-ink">
                         {role === 'siswa' ? 'Xiao Bao' : 'Asisten Guru'}
                       </span>
-                      <Badge tone="neutral">Dibantu AI</Badge>
-                      <Badge tone={msg.grounded ? 'success' : 'neutral'}>
-                        {msg.grounded ? 'Dari materi kelas' : 'Pengetahuan umum'}
-                      </Badge>
+                      {msg.isOffTopic ? (
+                        <Badge tone="neutral">
+                          {msg.topicTag === 'ujian_aktif' ? 'Ujian aktif' : 'Di luar topik'}
+                        </Badge>
+                      ) : (
+                        <>
+                          <Badge tone="neutral">Dibantu AI</Badge>
+                          <Badge tone={msg.grounded ? 'success' : 'neutral'}>
+                            {msg.grounded ? 'Dari materi kelas' : 'Pengetahuan umum'}
+                          </Badge>
+                        </>
+                      )}
                     </div>
                   </div>
 
-                  {msg.socraticHint && (
+                  {!msg.isOffTopic && msg.socraticHint && (
                     <div className="p-2.5 rounded-lg bg-primary-soft/60 border border-primary-border text-xs text-ink">
                       <span className="font-semibold text-primary">Petunjuk: </span>
                       {msg.socraticHint}
@@ -307,7 +315,7 @@ export const AiChatMessageList: React.FC<AiChatMessageListProps> = ({
 
                   <SafeRichMessageBody text={msg.text} />
 
-                  {msg.sources && msg.sources.length > 0 && (
+                  {!msg.isOffTopic && msg.sources && msg.sources.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs text-ink-muted">
                       <span className="font-medium">Sumber:</span>
                       {msg.sources.map((src) => (
@@ -318,101 +326,103 @@ export const AiChatMessageList: React.FC<AiChatMessageListProps> = ({
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line">
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onCopy(msg.text)}
-                        className="min-h-[34px] px-2 rounded-lg text-xs text-ink-muted hover:text-ink hover:bg-canvas inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined text-[15px]">content_copy</span>
-                        <span>Salin</span>
-                      </button>
-
-                      {msg.id === lastAssistantId && !isStreaming && (
+                  {!msg.isOffTopic && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line">
+                      <div className="flex flex-wrap items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => onRegenerate(msg)}
+                          onClick={() => onCopy(msg.text)}
                           className="min-h-[34px] px-2 rounded-lg text-xs text-ink-muted hover:text-ink hover:bg-canvas inline-flex items-center gap-1 cursor-pointer"
                         >
-                          <span className="material-symbols-outlined text-[15px]">refresh</span>
-                          <span>Ulangi</span>
+                          <span className="material-symbols-outlined text-[15px]">content_copy</span>
+                          <span>Salin</span>
                         </button>
-                      )}
 
-                      <button
-                        type="button"
-                        onClick={() => onFeedback(msg, 'up')}
-                        aria-label="Respons membantu"
-                        className={`min-h-[34px] px-2 rounded-lg text-xs inline-flex items-center cursor-pointer ${
-                          msg.feedback === 'up' ? 'bg-success-soft text-success' : 'text-ink-subtle hover:bg-canvas'
-                        }`}
-                      >
-                        <span className="material-symbols-outlined text-[16px]">thumb_up</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => onFeedback(msg, 'down')}
-                        aria-label="Laporkan respons kurang tepat"
-                        className={`min-h-[34px] px-2 rounded-lg text-xs inline-flex items-center cursor-pointer ${
-                          msg.feedback === 'down' ? 'bg-danger-soft text-danger' : 'text-ink-subtle hover:bg-canvas'
-                        }`}
-                      >
-                        <span className="material-symbols-outlined text-[16px]">thumb_down</span>
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      {role === 'siswa' && onSaveFlashcard && /[\u4e00-\u9fff]/.test(msg.text) && (
-                        <>
+                        {msg.id === lastAssistantId && !isStreaming && (
                           <button
                             type="button"
-                            onClick={() => onSaveFlashcard(msg, 'kosakata')}
-                            className="min-h-[34px] px-2.5 rounded-lg border border-line text-xs font-medium text-ink-muted hover:text-primary hover:border-primary cursor-pointer"
+                            onClick={() => onRegenerate(msg)}
+                            className="min-h-[34px] px-2 rounded-lg text-xs text-ink-muted hover:text-ink hover:bg-canvas inline-flex items-center gap-1 cursor-pointer"
                           >
-                            + Flashcard Kata
+                            <span className="material-symbols-outlined text-[15px]">refresh</span>
+                            <span>Ulangi</span>
                           </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => onFeedback(msg, 'up')}
+                          aria-label="Respons membantu"
+                          className={`min-h-[34px] px-2 rounded-lg text-xs inline-flex items-center cursor-pointer ${
+                            msg.feedback === 'up' ? 'bg-success-soft text-success' : 'text-ink-subtle hover:bg-canvas'
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-[16px]">thumb_up</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onFeedback(msg, 'down')}
+                          aria-label="Laporkan respons kurang tepat"
+                          className={`min-h-[34px] px-2 rounded-lg text-xs inline-flex items-center cursor-pointer ${
+                            msg.feedback === 'down' ? 'bg-danger-soft text-danger' : 'text-ink-subtle hover:bg-canvas'
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-[16px]">thumb_down</span>
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {role === 'siswa' && onSaveFlashcard && /[\u4e00-\u9fff]/.test(msg.text) && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onSaveFlashcard(msg, 'kosakata')}
+                              className="min-h-[34px] px-2.5 rounded-lg border border-line text-xs font-medium text-ink-muted hover:text-primary hover:border-primary cursor-pointer"
+                            >
+                              + Flashcard Kata
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onSaveFlashcard(msg, 'kalimat')}
+                              className="min-h-[34px] px-2.5 rounded-lg border border-line text-xs font-medium text-ink-muted hover:text-primary hover:border-primary cursor-pointer"
+                            >
+                              + Flashcard Kalimat
+                            </button>
+                          </>
+                        )}
+                        {role === 'siswa' && onShareWithTeacher && (
                           <button
                             type="button"
-                            onClick={() => onSaveFlashcard(msg, 'kalimat')}
-                            className="min-h-[34px] px-2.5 rounded-lg border border-line text-xs font-medium text-ink-muted hover:text-primary hover:border-primary cursor-pointer"
+                            disabled={isShared}
+                            onClick={() => onShareWithTeacher(msg)}
+                            className="min-h-[34px] px-2.5 rounded-lg border border-line text-xs font-medium text-ink-muted hover:text-primary hover:border-primary disabled:text-success cursor-pointer"
                           >
-                            + Flashcard Kalimat
+                            {isShared ? 'Dibagikan ke Laoshi' : 'Bagikan ke Laoshi'}
                           </button>
-                        </>
-                      )}
-                      {role === 'siswa' && onShareWithTeacher && (
-                        <button
-                          type="button"
-                          disabled={isShared}
-                          onClick={() => onShareWithTeacher(msg)}
-                          className="min-h-[34px] px-2.5 rounded-lg border border-line text-xs font-medium text-ink-muted hover:text-primary hover:border-primary disabled:text-success cursor-pointer"
-                        >
-                          {isShared ? 'Dibagikan ke Laoshi' : 'Bagikan ke Laoshi'}
-                        </button>
-                      )}
-                      {role === 'siswa' && onAskTeacher && (
-                        <button
-                          type="button"
-                          onClick={() => onAskTeacher(msg)}
-                          className="min-h-[34px] px-2.5 rounded-lg bg-primary-soft border border-primary-border text-xs font-medium text-primary hover:bg-primary hover:text-surface cursor-pointer"
-                        >
-                          Tanya Laoshi
-                        </button>
-                      )}
-                      {role === 'guru' && onSendToLessonDesigner && (
-                        <button
-                          type="button"
-                          onClick={() => onSendToLessonDesigner(msg)}
-                          className="min-h-[34px] px-2.5 rounded-lg bg-primary-soft border border-primary-border text-xs font-medium text-primary hover:bg-primary hover:text-surface cursor-pointer inline-flex items-center gap-1"
-                        >
-                          <span className="material-symbols-outlined text-[15px]">edit_note</span>
-                          <span>Kirim ke Rancang Pelajaran</span>
-                        </button>
-                      )}
+                        )}
+                        {role === 'siswa' && onAskTeacher && (
+                          <button
+                            type="button"
+                            onClick={() => onAskTeacher(msg)}
+                            className="min-h-[34px] px-2.5 rounded-lg bg-primary-soft border border-primary-border text-xs font-medium text-primary hover:bg-primary hover:text-surface cursor-pointer"
+                          >
+                            Tanya Laoshi
+                          </button>
+                        )}
+                        {role === 'guru' && onSendToLessonDesigner && (
+                          <button
+                            type="button"
+                            onClick={() => onSendToLessonDesigner(msg)}
+                            className="min-h-[34px] px-2.5 rounded-lg bg-primary-soft border border-primary-border text-xs font-medium text-primary hover:bg-primary hover:text-surface cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <span className="material-symbols-outlined text-[15px]">edit_note</span>
+                            <span>Kirim ke Rancang Pelajaran</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               )}
             </React.Fragment>

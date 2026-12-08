@@ -157,7 +157,7 @@ export const MobileHomeSiswa: React.FC<MobileHomeSiswaProps> = ({
       <HomeHeader
         greeting={getGreeting()}
         displayName={currentStudent?.name || user?.name || 'Siswa Hanly'}
-        selectorLabel={enrolledClasses[0]?.code || currentStudent?.hskLevel || 'Portal Siswa'}
+        selectorLabel={enrolledClasses[0]?.code || 'Portal Siswa'}
         onSelectorClick={() => setClassSheetOpen(true)}
         unreadNotifCount={unreadNotifCount}
         onOpenNotifications={onOpenNotifications}

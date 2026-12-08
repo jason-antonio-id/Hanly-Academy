@@ -78,6 +78,7 @@ export const dbActions = {
   markNotificationRead: notificationsMod.markNotificationRead,
   markNotificationUnread: notificationsMod.markNotificationUnread,
   markAllNotificationsRead: notificationsMod.markAllNotificationsRead,
+  deleteNotification: notificationsMod.deleteNotification,
   issueCertificate: certificatesMod.issueCertificate,
   markAttendance: attendanceMod.markAttendance,
   markBulkAttendance: attendanceMod.markBulkAttendance,

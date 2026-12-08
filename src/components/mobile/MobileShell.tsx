@@ -328,11 +328,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({ role }) => {
               <h4 className="font-semibold text-sm text-ink truncate">{user?.name}</h4>
               <p className="text-xs text-ink-muted truncate">{user?.email}</p>
               <span className="inline-block mt-1 text-xs font-medium text-primary">
-                {role === 'guru'
-                  ? 'Pengajar HSK'
-                  : currentStudent?.hskLevel
-                  ? `Siswa ${currentStudent.hskLevel}`
-                  : 'Siswa'}
+                {role === 'guru' ? 'Pengajar HSK' : 'Siswa'}
               </span>
             </div>
           </div>

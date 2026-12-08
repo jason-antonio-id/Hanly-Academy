@@ -120,12 +120,7 @@ export const GuruChatScreen: React.FC = () => {
                     )}
                   </h2>
                   <p className="text-xs text-white/85 lg:text-ink-muted truncate mt-0.5">
-                    {[
-                      isOnline ? 'online' : activeStudent.univ || 'Siswa',
-                      activeStudent.hskLevel,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
+                    {isOnline ? 'online' : activeStudent.univ || 'Siswa'}
                   </p>
                 </div>
               </div>

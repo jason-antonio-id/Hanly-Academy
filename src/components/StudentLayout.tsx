@@ -159,7 +159,7 @@ export const StudentLayout: React.FC = () => {
                 <div className="hidden sm:block text-left">
                   <p className="text-xs font-semibold text-ink leading-none">{user?.name || 'Siswa'}</p>
                   <p className="text-xs text-primary font-medium mt-0.5">
-                    {currentStudent?.hskLevel ? `Siswa ${currentStudent.hskLevel}` : 'Portal Siswa'}
+                    Portal Siswa
                   </p>
                 </div>
                 <span className="material-symbols-outlined text-ink-subtle text-[16px] hidden sm:inline">expand_more</span>
@@ -179,7 +179,7 @@ export const StudentLayout: React.FC = () => {
                       <p className="text-xs font-semibold text-ink">{user?.name}</p>
                       <p className="text-xs text-ink-muted truncate">{user?.email}</p>
                       <span className="inline-block mt-1 text-xs font-medium text-primary bg-primary-soft px-2 py-0.5 rounded-full">
-                        {currentStudent?.hskLevel ? `Siswa ${currentStudent.hskLevel}` : 'Siswa'}
+                        Siswa
                       </span>
                     </div>
                     <Link

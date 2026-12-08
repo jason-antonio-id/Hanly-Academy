@@ -85,12 +85,9 @@ export const ChatStudentInfoPanel: React.FC<ChatStudentInfoPanelProps> = ({
             )}
           </h4>
           {student.univ && <p className="text-xs text-ink-muted">{student.univ}</p>}
-          {(student.hskLevel || (student.placementResult && !student.placementResult.skipped)) && (
+          {student.placementResult && !student.placementResult.skipped && (
             <div className="flex flex-wrap justify-center gap-1.5 pt-1">
-              {student.hskLevel && <Badge tone="primary">{student.hskLevel}</Badge>}
-              {student.placementResult && !student.placementResult.skipped && (
-                <Badge tone="neutral">Placement: {student.placementResult.recommendedLevel}</Badge>
-              )}
+              <Badge tone="neutral">Placement: {student.placementResult.recommendedLevel}</Badge>
             </div>
           )}
         </div>

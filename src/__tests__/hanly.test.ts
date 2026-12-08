@@ -534,10 +534,10 @@ describe('Part 4.1 & 4.3: multi-type quiz grading and attempt submission', () =>
             type: 'Susun Kalimat',
             sentenceChinese: 'Susun',
             sentencePinyin: '',
-            translation: 'Dia makan apel',
+            translation: 'Dia menulis laporan',
             options: [],
             correctIndex: 0,
-            arrangedWords: ['他', '吃', '苹果'],
+            arrangedWords: ['他', '写', '报告'],
             points: 10,
             explanation: 'S-V-O',
           },
@@ -546,7 +546,7 @@ describe('Part 4.1 & 4.3: multi-type quiz grading and attempt submission', () =>
       persistDb(db);
 
       const att = createAttempt('quiz-mix', 'stu-1');
-      const submitted = submitAttempt(att.id, { 0: ['他', '吃', '苹果'] }, [], 45);
+      const submitted = submitAttempt(att.id, { 0: ['他', '写', '报告'] }, [], 45);
       expect(submitted?.status).toBe('dikirim');
       expect(submitted?.percentage).toBe(100);
       expect(getDbSnapshot().notifications.some((n) => n.audience.role === 'guru')).toBe(true);

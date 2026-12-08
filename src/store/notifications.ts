@@ -1,5 +1,6 @@
 import { NotificationAudience, NotificationEntity, TargetSpec } from './types';
 import { getDbSnapshot, persistDb } from './persistence';
+import { markTombstone } from '../lib/supabase/repos/syncTombstones';
 
 /**
  * Builds dynamic NotificationAudience from a TargetSpec (A4).
@@ -53,4 +54,11 @@ export function prependNotification(
   item: NotificationEntity
 ): NotificationEntity[] {
   return [item, ...notifications];
+}
+
+export function deleteNotification(notificationId: string) {
+  markTombstone('notification', notificationId);
+  const db = getDbSnapshot();
+  const notifications = db.notifications.filter((n) => n.id !== notificationId);
+  persistDb({ ...db, notifications });
 }

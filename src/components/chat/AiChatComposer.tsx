@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useVisualViewport } from '../../hooks/useVisualViewport';
 
 interface QuickChip {
@@ -7,11 +7,13 @@ interface QuickChip {
   mode?: 'chat' | 'quiz_me';
 }
 
+export type AiChatSource = 'gemini' | 'simulation';
+
 interface AiChatComposerProps {
   role: 'siswa' | 'guru';
   value: string;
   onChange: (val: string) => void;
-  onSend: (text?: string, mode?: 'chat' | 'quiz_me') => void;
+  onSend: (text?: string, mode?: 'chat' | 'quiz_me', source?: AiChatSource) => void;
   onStop: () => void;
   isStreaming: boolean;
   classOptions: Array<{ id: string; label: string }>;
@@ -35,6 +37,7 @@ export const AiChatComposer: React.FC<AiChatComposerProps> = ({
   disabled,
 }) => {
   const { keyboardOffset } = useVisualViewport();
+  const [chipSource, setChipSource] = useState<AiChatSource>('gemini');
 
   const chips: QuickChip[] =
     role === 'siswa'
@@ -53,7 +56,7 @@ export const AiChatComposer: React.FC<AiChatComposerProps> = ({
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       if (!isStreaming && value.trim() && !disabled) {
-        onSend(value, 'chat');
+        onSend(value, 'chat', chipSource);
       }
     }
   };
@@ -80,12 +83,37 @@ export const AiChatComposer: React.FC<AiChatComposerProps> = ({
           </select>
         )}
 
+        <div className="shrink-0 h-8 rounded-lg border border-line bg-canvas p-0.5 flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => setChipSource('simulation')}
+            className={`h-7 px-2 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+              chipSource === 'simulation'
+                ? 'bg-primary-soft text-primary'
+                : 'text-ink-muted hover:text-ink'
+            }`}
+          >
+            Simulasi
+          </button>
+          <button
+            type="button"
+            onClick={() => setChipSource('gemini')}
+            className={`h-7 px-2 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+              chipSource === 'gemini'
+                ? 'bg-primary text-surface'
+                : 'text-ink-muted hover:text-ink'
+            }`}
+          >
+            Gemini
+          </button>
+        </div>
+
         {chips.map((chip) => (
           <button
             key={chip.label}
             type="button"
             disabled={isStreaming || disabled}
-            onClick={() => onSend(chip.prompt, chip.mode || 'chat')}
+            onClick={() => onSend(chip.prompt, chip.mode || 'chat', chipSource)}
             className="shrink-0 h-8 px-2.5 rounded-lg bg-canvas border border-line text-xs font-medium text-ink-muted hover:border-primary hover:text-ink disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
             {chip.label}
@@ -93,7 +121,7 @@ export const AiChatComposer: React.FC<AiChatComposerProps> = ({
         ))}
       </div>
 
-      <div className="flex items-end gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-end gap-2">
         <div className="flex-1 min-w-0 relative">
           <textarea
             rows={2}
@@ -114,27 +142,42 @@ export const AiChatComposer: React.FC<AiChatComposerProps> = ({
           </span>
         </div>
 
-        {isStreaming ? (
-          <button
-            type="button"
-            onClick={onStop}
-            className="min-w-[44px] min-h-[44px] mb-5 px-3.5 rounded-xl bg-danger-soft border border-danger-border text-danger text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer shrink-0"
-            aria-label="Hentikan respons"
-          >
-            <span className="material-symbols-outlined text-[18px]">stop</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            disabled={!value.trim() || disabled}
-            onClick={() => onSend(value, 'chat')}
-            className="min-w-[44px] min-h-[44px] mb-5 px-3.5 rounded-xl bg-primary hover:bg-primary-dark text-surface text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
-            aria-label="Kirim pesan"
-          >
-            <span className="material-symbols-outlined text-[18px]">send</span>
-            <span className="hidden sm:inline">Kirim</span>
-          </button>
-        )}
+        <div className="flex items-center justify-end gap-2 sm:mb-5 shrink-0">
+          {isStreaming ? (
+            <button
+              type="button"
+              onClick={onStop}
+              className="min-w-[44px] min-h-[44px] px-3.5 rounded-xl bg-danger-soft border border-danger-border text-danger text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer shrink-0"
+              aria-label="Hentikan respons"
+            >
+              <span className="material-symbols-outlined text-[18px]">stop</span>
+              <span>Stop</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={!value.trim() || disabled}
+                onClick={() => onSend(value, 'chat', 'simulation')}
+                className="min-h-[44px] px-3 rounded-xl bg-surface hover:bg-canvas border border-line-strong text-ink text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
+                aria-label="Kirim dengan Data Simulasi"
+              >
+                <span className="material-symbols-outlined text-[17px] text-primary">science</span>
+                <span>Simulasi</span>
+              </button>
+              <button
+                type="button"
+                disabled={!value.trim() || disabled}
+                onClick={() => onSend(value, 'chat', 'gemini')}
+                className="min-h-[44px] px-3.5 rounded-xl bg-primary hover:bg-primary-dark text-surface text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0"
+                aria-label="Kirim dengan Gemini AI"
+              >
+                <span className="material-symbols-outlined text-[17px]">auto_awesome</span>
+                <span>Gemini AI</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

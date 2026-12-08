@@ -35,16 +35,23 @@ import {
   DEFAULT_AI_MODEL,
   getCachedServerHealth,
   getConfiguredAiModeRaw,
+  isAiDemoMode,
   isProdDirectGuardBlocked,
   probeAiServerHealth,
   resolveAiMode,
   type ServerHealthProbeResult,
 } from './health';
+import {
+  runSimulatedLessonPlan,
+  runSimulatedLessonRefinement,
+  runSimulatedQuestionsBatch,
+} from './gatewaySimulation';
 
 export {
   DEFAULT_AI_MODEL,
   getCachedServerHealth,
   getConfiguredAiModeRaw,
+  isAiDemoMode,
   isProdDirectGuardBlocked,
   probeAiServerHealth,
   resolveAiMode,
@@ -58,7 +65,7 @@ export function isDirectModeBannerVisible(): boolean {
 }
 
 export function isMockModeNoticeVisible(): boolean {
-  return false;
+  return isAiDemoMode();
 }
 
 async function getBearerToken(): Promise<string> {
@@ -82,7 +89,8 @@ function checkTeacherDailyQuota(teacherId: string): void {
       r.teacherId === teacherId &&
       r.createdAt.startsWith(today) &&
       r.status === 'success' &&
-      r.feature !== 'question_review'
+      r.feature !== 'question_review' &&
+      !r.id.startsWith('sim-run-')
   ).length;
   if (todayCount >= quota) {
     throw new AiGatewayError(
@@ -101,7 +109,8 @@ export function getTodayAiUsageCount(teacherId = ''): number {
       (!teacherId || r.teacherId === teacherId) &&
       r.createdAt.startsWith(today) &&
       r.status === 'success' &&
-      r.feature !== 'question_review'
+      r.feature !== 'question_review' &&
+      !r.id.startsWith('sim-run-')
   ).length;
 }
 
@@ -375,6 +384,9 @@ export function createAiGateway(forcedMode?: AiMode): AiGateway {
     ...wave2,
 
     async generateLessonPlan(input: AiLessonInput, options) {
+      if (isAiDemoMode()) {
+        return runSimulatedLessonPlan(input, { teacherId: options?.teacherId });
+      }
       const teacherId = options?.teacherId || 'guru';
       return executeTracked<LessonPlanSnapshot>(
         'lesson_generate',
@@ -393,6 +405,9 @@ export function createAiGateway(forcedMode?: AiMode): AiGateway {
     },
 
     async refineLessonSection(input: AiRefineLessonSectionInput, options) {
+      if (isAiDemoMode()) {
+        return runSimulatedLessonRefinement(input, { teacherId: options?.teacherId });
+      }
       const teacherId = options?.teacherId || 'guru';
       return executeTracked<Partial<LessonPlanSnapshot>>(
         'lesson_refine',
@@ -429,6 +444,31 @@ export function createAiGateway(forcedMode?: AiMode): AiGateway {
     },
 
     async reviewQuestions(input: AiReviewInput, options) {
+      if (isAiDemoMode()) {
+        const items = input.questions.map((q, idx) => ({
+          index: idx,
+          severity: (q.aiIssues?.length ? 'warning' : 'ok') as 'warning' | 'ok',
+          reasons: q.aiIssues || [],
+          confidence: 0.95,
+        }));
+        const startedAt = Date.now();
+        const data: AiReviewOutput = {
+          items,
+          overallSummary: `${input.questions.length} soal diperiksa pada mode demo lokal.`,
+        };
+        return {
+          data,
+          meta: {
+            runId: createUniqueId('sim-review'),
+            mode: 'server',
+            model: `${DEFAULT_AI_MODEL} (simulasi)`,
+            promptVersion: PROMPT_VERSION,
+            outputHash: deterministicHash(JSON.stringify(data)),
+            fromCache: false,
+            durationMs: Date.now() - startedAt,
+          },
+        };
+      }
       const teacherId = options?.teacherId || 'guru';
       return executeTracked<AiReviewOutput>(
         'question_review',
@@ -447,6 +487,9 @@ export function createAiGateway(forcedMode?: AiMode): AiGateway {
     },
 
     async generateQuestions(input: AiQuestionInput, options) {
+      if (isAiDemoMode()) {
+        return runSimulatedQuestionsBatch(input, { teacherId: options?.teacherId });
+      }
       const teacherId = options?.teacherId || 'guru';
       return executeTracked<AiQuestionBatchOutput>(
         'question_generate',

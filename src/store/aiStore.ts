@@ -8,6 +8,7 @@ import type {
   QuestionBankItem,
   TeacherAiSettings,
 } from './types';
+import { clearTombstone, markTombstone } from '../lib/supabase/repos/syncTombstones';
 
 export interface AiOversightStats {
   totalGeneratedItems: number;
@@ -25,6 +26,14 @@ export function filterApprovedStudentQuestions(questions: QuizQuestion[]): QuizQ
     if (!q.source || q.source === 'manual') return true;
     return q.reviewStatus === 'approved';
   });
+}
+
+export function getGradableQuestions(
+  quizOrQuestions: { questions?: QuizQuestion[] } | QuizQuestion[] | null | undefined
+): QuizQuestion[] {
+  if (!quizOrQuestions) return [];
+  const raw = Array.isArray(quizOrQuestions) ? quizOrQuestions : quizOrQuestions.questions || [];
+  return filterApprovedStudentQuestions(raw);
 }
 
 export function getQuizUnapprovedAiQuestions(questions: QuizQuestion[]): QuizQuestion[] {
@@ -68,6 +77,7 @@ export function upsertQuestionBankItems(
     saved.push(entry);
   }
 
+  for (const s of saved) clearTombstone('questionBank', s.id);
   persistDb({ ...db, questionBank: existing });
   return saved;
 }
@@ -95,6 +105,7 @@ export function updateQuestionBankItem(
 }
 
 export function deleteQuestionBankItem(questionId: string): void {
+  markTombstone('questionBank', questionId);
   const db = getDbSnapshot();
   const next = (db.questionBank || []).filter((item) => item.id !== questionId);
   persistDb({ ...db, questionBank: next });

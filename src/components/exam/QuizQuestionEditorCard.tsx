@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { QuestionKind, QuizAudioAttachment } from '../../types';
 import { RichTextEditor } from '../RichTextEditor';
 import { Badge, Button, FormField, Input, Select } from '../ui';
 import { ListeningAudioPlayer } from './ListeningAudioPlayer';
+import { speakChineseText, stopChineseAudio } from '../../utils/chineseAudio';
+import { showToast } from '../../utils/toast';
 
 export const QUESTION_KIND_OPTIONS: { value: QuestionKind; label: string }[] = [
   { value: 'multiple_choice', label: 'Pilihan Ganda' },
@@ -86,9 +88,35 @@ export const QuizQuestionEditorCard: React.FC<QuizQuestionEditorCardProps> = ({
   onDeleteQuestion,
   onApplyChanges,
 }) => {
+  const [isTestingVoice, setIsTestingVoice] = useState(false);
+
+  useEffect(() => {
+    stopChineseAudio();
+    setIsTestingVoice(false);
+  }, [activeQuestionIdx]);
+
+  const handleTestVoice = () => {
+    if (isTestingVoice) {
+      stopChineseAudio();
+      setIsTestingVoice(false);
+      return;
+    }
+    const textToSpeak = (ttsText || stemChinese || '').trim();
+    if (!textToSpeak) {
+      showToast('Isi kalimat Mandarin terlebih dahulu untuk mengetes suara.');
+      return;
+    }
+    void speakChineseText(textToSpeak, {
+      rate: 0.9,
+      onStart: () => setIsTestingVoice(true),
+      onEnd: () => setIsTestingVoice(false),
+      onError: () => setIsTestingVoice(false),
+    });
+  };
+
   return (
     <div className="p-4 sm:p-5 rounded-xl bg-canvas border border-line space-y-4">
-      <div className="flex items-center justify-between gap-2 border-b border-line pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
         <div className="flex items-center gap-2">
           <span className="font-semibold text-xs text-primary">
             Soal Nomor {activeQuestionIdx + 1}
@@ -97,15 +125,25 @@ export const QuizQuestionEditorCard: React.FC<QuizQuestionEditorCardProps> = ({
             {QUESTION_KIND_OPTIONS.find((k) => k.value === qKind)?.label}
           </Badge>
         </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          icon="delete"
-          className="text-danger hover:bg-danger-soft"
-          onClick={onDeleteQuestion}
-        >
-          Hapus Soal
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant={isTestingVoice ? 'primary' : 'soft'}
+            icon={isTestingVoice ? 'stop' : 'volume_up'}
+            onClick={handleTestVoice}
+          >
+            {isTestingVoice ? 'Berhenti' : 'Tes Suara'}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon="delete"
+            className="text-danger hover:bg-danger-soft"
+            onClick={onDeleteQuestion}
+          >
+            Hapus Soal
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">

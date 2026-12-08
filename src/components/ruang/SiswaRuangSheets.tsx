@@ -306,7 +306,6 @@ export const SiswaRuangSheets: React.FC<SiswaRuangSheetsProps> = ({
                     </p>
                     <p className="text-xs text-ink-muted truncate">
                       {st.univ || 'Umum'}
-                      {st.hskLevel ? ` · ${st.hskLevel}` : ''}
                     </p>
                   </div>
                 </div>

@@ -20,23 +20,20 @@ export const StudentPicker: React.FC<StudentPickerProps> = ({
   const classes = useDb((db) => db.classes);
 
   const [search, setSearch] = useState('');
-  const [levelFilter, setLevelFilter] = useState('ALL');
   const [showAddForm, setShowAddForm] = useState(false);
 
   const [newName, setNewName] = useState('');
   const [newHanzi, setNewHanzi] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newUniv, setNewUniv] = useState('Universitas Indonesia');
-  const [newLevel] = useState('HSK 4');
 
   const filteredStudents = students.filter((s) => {
-    const matchSearch =
+    return (
       s.name.toLowerCase().includes(search.toLowerCase()) ||
       s.email.toLowerCase().includes(search.toLowerCase()) ||
       s.nim.includes(search) ||
-      s.univ.toLowerCase().includes(search.toLowerCase());
-    const matchLevel = levelFilter === 'ALL' || s.hskLevel === levelFilter;
-    return matchSearch && matchLevel;
+      s.univ.toLowerCase().includes(search.toLowerCase())
+    );
   });
 
   const toggleStudent = (id: string) => {
@@ -69,7 +66,7 @@ export const StudentPicker: React.FC<StudentPickerProps> = ({
       hanzi: newHanzi || '新学生',
       email: newEmail,
       univ: newUniv,
-      hskLevel: newLevel,
+      hskLevel: '',
     });
 
     onChange([...selectedStudentIds, created.id]);
@@ -109,28 +106,15 @@ export const StudentPicker: React.FC<StudentPickerProps> = ({
         )}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        <div className="sm:col-span-2">
-          <Input
-            type="text"
-            icon="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama, email, NIM, atau universitas..."
-            className="text-base sm:text-xs"
-          />
-        </div>
-
-        <Select
-          value={levelFilter}
-          onChange={(e) => setLevelFilter(e.target.value)}
+      <div>
+        <Input
+          type="text"
+          icon="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Cari nama, email, NIM, atau universitas..."
           className="text-base sm:text-xs"
-        >
-          <option value="ALL">Semua Level HSK</option>
-          <option value="HSK 3">HSK 3</option>
-          <option value="HSK 4">HSK 4</option>
-          <option value="HSK 5">HSK 5</option>
-        </Select>
+        />
       </div>
 
       {showAddForm && (
@@ -230,7 +214,6 @@ export const StudentPicker: React.FC<StudentPickerProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <p className="font-medium text-xs text-ink truncate">{st.name}</p>
                     <span className="text-xs text-ink-subtle font-chinese">({st.hanzi})</span>
-                    <span className="text-xs font-medium text-primary">{st.hskLevel}</span>
                     {st.placementResult && !st.placementResult.skipped && (
                       <span className="text-xs text-ink-subtle tabular-nums">
                         · Tes: {st.placementResult.score}/{st.placementResult.maxScore}

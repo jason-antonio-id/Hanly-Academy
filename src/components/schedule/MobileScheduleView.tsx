@@ -102,8 +102,6 @@ export const MobileScheduleView: React.FC<MobileScheduleViewProps> = ({
     ? activeClassObj.name
     : role === 'guru'
     ? 'Pengajar HSK'
-    : currentStudent?.hskLevel
-    ? `Siswa ${currentStudent.hskLevel}`
     : 'Portal Siswa';
 
   const primarySubtitle = activeClassObj

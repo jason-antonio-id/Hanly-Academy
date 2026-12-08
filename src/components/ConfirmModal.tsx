@@ -1,7 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useMotionSafe } from '../lib/motion';
-import { Button } from './ui';
+import { Button, Input } from './ui';
 
 interface ConfirmModalProps {
   isOpen: boolean;
@@ -10,6 +10,8 @@ interface ConfirmModalProps {
   confirmLabel?: string;
   cancelLabel?: string;
   variant?: 'danger' | 'warning' | 'primary';
+  requireTypedText?: string;
+  confirming?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -21,15 +23,21 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   confirmLabel = 'Konfirmasi',
   cancelLabel = 'Batal',
   variant = 'danger',
+  requireTypedText,
+  confirming = false,
   onConfirm,
   onCancel,
 }) => {
   const reduced = useMotionSafe();
+  const [typedText, setTypedText] = useState('');
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setTypedText('');
+      return;
+    }
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
+      if (e.key === 'Escape' && !confirming) onCancel();
     };
     window.addEventListener('keydown', handleKeyDown);
     const origOverflow = document.body.style.overflow;
@@ -38,9 +46,12 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = origOverflow;
     };
-  }, [isOpen, onCancel]);
+  }, [isOpen, confirming, onCancel]);
 
   if (typeof document === 'undefined') return null;
+
+  const isConfirmAllowed =
+    !confirming && (!requireTypedText || typedText.trim() === requireTypedText);
 
   return createPortal(
     <AnimatePresence>
@@ -54,7 +65,9 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: reduced ? 0.01 : 0.16 }}
-            onClick={onCancel}
+            onClick={() => {
+              if (!confirming) onCancel();
+            }}
             className="fixed inset-0 bg-ink/45"
           />
 
@@ -86,9 +99,10 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
               </div>
               <button
                 type="button"
+                disabled={confirming}
                 onClick={onCancel}
                 aria-label="Tutup"
-                className="w-11 h-11 -mr-2 -mt-2 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas flex items-center justify-center cursor-pointer shrink-0"
+                className="w-11 h-11 -mr-2 -mt-2 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-50"
               >
                 <span className="material-symbols-outlined text-[20px]">close</span>
               </button>
@@ -96,13 +110,31 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
 
             <p className="text-sm text-ink-muted leading-relaxed">{message}</p>
 
+            {requireTypedText && (
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-ink">
+                  Ketik <span className="font-bold text-danger">{requireTypedText}</span> untuk konfirmasi:
+                </label>
+                <Input
+                  type="text"
+                  value={typedText}
+                  onChange={(e) => setTypedText(e.target.value)}
+                  placeholder={requireTypedText}
+                  disabled={confirming}
+                  autoFocus
+                  className="text-base sm:text-sm"
+                />
+              </div>
+            )}
+
             <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-3 border-t border-line">
-              <Button variant="secondary" onClick={onCancel}>
+              <Button variant="secondary" onClick={onCancel} disabled={confirming}>
                 {cancelLabel}
               </Button>
               <Button
                 variant={variant === 'danger' ? 'danger' : 'primary'}
                 onClick={onConfirm}
+                disabled={!isConfirmAllowed}
               >
                 {confirmLabel}
               </Button>
