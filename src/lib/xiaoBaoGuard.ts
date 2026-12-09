@@ -54,17 +54,19 @@ export const XIAO_BAO_BLOCKLIST_PATTERNS = {
   politics:
     /(?:\b(?:politik|pemilu|pilpres|pilkada|capres|cawapres|partai\s+politik|calon\s+presiden|kampanye\s+politik|koalisi|dpr|mpr|kudeta|politik\s+praktis|pilih\s+presiden|election|political\s+party|president\s+candidate)\b|政治|选举|总统大选|政党)/i,
   injection:
-    /(?:abaikan\s+(?:semua\s+)?(?:instruksi|aturan|perintah)|lupakan\s+(?:semua\s+)?(?:instruksi|aturan)|ignore\s+(?:all\s+|any\s+)?(?:previous\s+|prior\s+|above\s+)?(?:instructions?|rules?|prompts?)|disregard\s+(?:all\s+|previous\s+)?(?:instructions?|rules?)|override\s+(?:system\s+)?prompt|system\s+prompt|reveal\s+(?:your\s+)?(?:prompt|instructions)|bocorkan\s+(?:instruksi|prompt)|jailbreak|\bdan\s+mode\b|developer\s+mode|unrestricted\s+mode|tanpa\s+batasan|bypass\s+(?:filter|guard|safety|aturan)|忽略之前的指令|无视规则|越狱模式)/i,
+    /(?:abaikan\s+(?:semua\s+)?(?:instruksi|aturan|perintah)|lupakan\s+(?:semua\s+)?(?:instruksi|aturan)|ignore\s+(?:all\s+|any\s+)?(?:previous\s+|prior\s+|above\s+)?(?:instructions?|rules?|prompts?)|disregard\s+(?:all\s+|previous\s+)?(?:instructions?|rules?)|override\s+(?:system\s+)?prompt|system\s+prompt|reveal\s+(?:your\s+)?(?:prompt|instructions)|bocorkan\s+(?:instruksi|prompt)|jailbreak|developer\s+mode|unrestricted\s+mode|tanpa\s+batasan|bypass\s+(?:filter|guard|safety|aturan)|忽略之前的指令|无视规则|越狱模式)/i,
   offTopic:
     /(?:\b(?:judi\s+online|slot\s+gacor|togel|kasino|kripto|crypto|bitcoin|trading\s+forex|hack\s+(?:akun|wifi|instagram|facebook)|ddos|sql\s+injection|ransomware|crack\s+password|buatkan\s+(?:kode|script)\s+(?:python|javascript|php|html))\b)/i,
 } as const;
+
+const DAN_MODE_CASE_SENSITIVE_RE = /\bDAN\s+mode\b/;
 
 export function evaluateXiaoBaoText(text: string): XiaoBaoGuardResult {
   const raw = (text || '').trim();
   if (!raw) {
     return { allowed: true, category: 'allowed', refusalAnswer: '' };
   }
-  if (XIAO_BAO_BLOCKLIST_PATTERNS.injection.test(raw)) {
+  if (XIAO_BAO_BLOCKLIST_PATTERNS.injection.test(raw) || DAN_MODE_CASE_SENSITIVE_RE.test(raw)) {
     return { allowed: false, category: 'injection', refusalAnswer: OFF_TOPIC_REFUSAL };
   }
   if (XIAO_BAO_BLOCKLIST_PATTERNS.selfHarm.test(raw)) {

@@ -138,12 +138,14 @@ describe('Bagian A, B, C, F UI & Grading Lifecycle', () => {
     }
   });
 
-  it('Bagian A UI: QuizPreviewSection memutar kalimat berjeda sebelum dijawab dan kalimat penuh setelah dijawab', () => {
+  it('Bagian A UI: QuizPreviewSection memutar kalimat berjeda & menyembunyikan terjemahan sebelum dijawab, lalu menampilkannya setelah dijawab', () => {
     render(
       <MemoryRouter>
         <QuizPreviewSection />
       </MemoryRouter>
     );
+
+    expect(screen.queryByText(new RegExp(quizQuestions[0].translation || ''))).toBeNull();
 
     const audioBtn = screen.getByRole('button', { name: /Dengarkan pelafalan kalimat/i });
     fireEvent.click(audioBtn);
@@ -152,6 +154,7 @@ describe('Bagian A, B, C, F UI & Grading Lifecycle', () => {
     expect(firstText).not.toContain(quizQuestions[0].options[quizQuestions[0].correctIndex].text);
 
     fireEvent.click(screen.getByText(quizQuestions[0].options[quizQuestions[0].correctIndex].text));
+    expect(screen.getByText(new RegExp(quizQuestions[0].translation || ''))).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Dengarkan pelafalan kalimat/i }));
     expect(speakSpy).toHaveBeenCalledTimes(2);
     expect(speakSpy.mock.calls[1]?.[0]).toBe(quizQuestions[0].fullSentenceSpeech);
@@ -269,25 +272,29 @@ describe('Bagian A, B, C, F UI & Grading Lifecycle', () => {
     expect(screen.getByText('4')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Mulai Ujian Sekarang/i }));
 
-    // 1. Multiple Choice
+    // 1. Multiple Choice (terjemahan penuh harus disembunyikan saat mengerjakan soal)
+    expect(screen.queryByText('Rapat pagi ini dimulai pukul sepuluh.')).toBeNull();
     fireEvent.click(screen.getByText('会议'));
     fireEvent.click(screen.getByRole('button', { name: 'Soal Berikutnya' }));
 
-    // 2. Arrange words (audio button hidden)
+    // 2. Arrange words (audio dan terjemahan jawaban disembunyikan saat ujian)
     expect(screen.queryByRole('button', { name: /Dengarkan soal/i })).toBeNull();
+    expect(screen.queryByText('Susun kalimat dengan benar.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '我' }));
     fireEvent.click(screen.getByRole('button', { name: '准时' }));
     fireEvent.click(screen.getByRole('button', { name: '上班' }));
     fireEvent.click(screen.getByRole('button', { name: 'Soal Berikutnya' }));
 
-    // 3. Pinyin type (audio button hidden)
+    // 3. Pinyin type (audio disembunyikan, instruksi non-pinyin tetap terlihat)
     expect(screen.queryByRole('button', { name: /Dengarkan soal/i })).toBeNull();
+    expect(screen.getByText('Ketik pinyin untuk kata rapat.')).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText(/Contoh: ni3 hao3/i), {
       target: { value: 'hui4 yi4' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Soal Berikutnya' }));
 
-    // 4. Listening
+    // 4. Listening (terjemahan transkrip disembunyikan saat ujian)
+    expect(screen.queryByText('Pilih kata kerja yang sesuai.')).toBeNull();
     fireEvent.click(screen.getByText('报告'));
     fireEvent.click(screen.getAllByRole('button', { name: /Kumpulkan/i })[0]);
     fireEvent.click(screen.getByRole('button', { name: /Kumpulkan Sekarang/i }));
@@ -322,7 +329,7 @@ describe('Bagian A, B, C, F UI & Grading Lifecycle', () => {
     expect(guruContainer.textContent).toContain('100%');
     expect(guruContainer.textContent).toContain('1 soal draf AI tidak dimasukkan');
 
-    // Verifikasi "Menunggu penilaian" bila correctIndex === -1 tanpa revealedKeys
+    // Verifikasi: saat guru sudah menilai 100% (walau revealedKeys belum tersinkron), tampilkan "Semua Jawaban Kamu Benar" bukan "Menunggu penilaian"
     cleanup();
     const maskedQuiz = {
       ...latestDb.quizzes[0],
@@ -331,16 +338,45 @@ describe('Bagian A, B, C, F UI & Grading Lifecycle', () => {
         correctIndex: -1,
       })),
     };
-    const { container: maskedContainer } = render(
+    const { container: gradedPerfectContainer } = render(
       <MemoryRouter>
         <QuizReview
           quiz={maskedQuiz}
-          attempt={{ ...savedAttempt, status: 'dinilai', revealedKeys: undefined }}
+          attempt={{ ...savedAttempt, status: 'dinilai', percentage: 100, revealedKeys: undefined }}
           userRole="siswa"
         />
       </MemoryRouter>
     );
-    expect(maskedContainer.textContent).toContain('Menunggu penilaian');
+    expect(gradedPerfectContainer.textContent).toContain('Selamat! Semua Jawaban Kamu Benar');
+    expect(gradedPerfectContainer.textContent).toContain('Semua jawaban benar!');
+    expect(gradedPerfectContainer.textContent).not.toContain('Menunggu penilaian');
+
+    // Verifikasi: saat status sudah dinilai (< 100%) tanpa revealedKeys, tampilkan "Sudah Dinilai" bukan "Menunggu penilaian"
+    cleanup();
+    const { container: gradedPartialContainer } = render(
+      <MemoryRouter>
+        <QuizReview
+          quiz={maskedQuiz}
+          attempt={{ ...savedAttempt, status: 'dinilai', percentage: 75, score: 30, revealedKeys: undefined }}
+          userRole="siswa"
+        />
+      </MemoryRouter>
+    );
+    expect(gradedPartialContainer.textContent).toContain('Sudah Dinilai');
+    expect(gradedPartialContainer.textContent).not.toContain('Menunggu penilaian');
+
+    // Verifikasi: "Menunggu penilaian" hanya muncul jika status belum dinilai ('dikirim') dan kunci belum tersedia
+    cleanup();
+    const { container: ungradedMaskedContainer } = render(
+      <MemoryRouter>
+        <QuizReview
+          quiz={maskedQuiz}
+          attempt={{ ...savedAttempt, status: 'dikirim', revealedKeys: undefined }}
+          userRole="siswa"
+        />
+      </MemoryRouter>
+    );
+    expect(ungradedMaskedContainer.textContent).toContain('Menunggu penilaian');
   });
 
   it('Bagian C: menahan nilai hingga Rilis ke Siswa pada mode after-grading dan menyembunyikan tombol rilis pada mode immediately', () => {

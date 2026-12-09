@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { motion, SectionReveal, useMotionSafe } from '../../lib/motion';
 import { quizQuestions } from '../../data/quizData';
-import { getSpeechTextForQuestion, speakChineseText } from '../../utils/chineseAudio';
+import {
+  getDisplayTranslationForQuestion,
+  getSpeechTextForQuestion,
+  shouldShowSentencePinyinForQuestion,
+  speakChineseText,
+} from '../../utils/chineseAudio';
 
 export const QuizPreviewSection: React.FC = () => {
   const shouldReduceMotion = useMotionSafe();
@@ -42,9 +47,15 @@ export const QuizPreviewSection: React.FC = () => {
     setShowResult(false);
   };
 
+  const previewPhase = isAnswered ? 'review' : 'exam';
   const previewSpeechText = currentQ
-    ? getSpeechTextForQuestion(currentQ, isAnswered ? 'review' : 'exam')
+    ? getSpeechTextForQuestion(currentQ, previewPhase)
     : null;
+  const previewTranslation = currentQ
+    ? getDisplayTranslationForQuestion(currentQ, previewPhase)
+    : null;
+  const canShowPreviewPinyin =
+    Boolean(currentQ) && showPinyin && shouldShowSentencePinyinForQuestion(currentQ, previewPhase);
 
   const handlePlayAudio = () => {
     if (!previewSpeechText) return;
@@ -138,14 +149,16 @@ export const QuizPreviewSection: React.FC = () => {
                   <div className="font-chinese text-[20px] sm:text-2xl font-semibold text-ink leading-[1.45]">
                     {currentQ.sentenceChinese}
                   </div>
-                  {showPinyin && (
+                  {canShowPreviewPinyin && currentQ.sentencePinyin && (
                     <div className="text-[12px] sm:text-[13px] font-medium text-primary">
                       {currentQ.sentencePinyin}
                     </div>
                   )}
-                  <div className="text-[13px] sm:text-sm text-ink-muted">
-                    &ldquo;{currentQ.translation}&rdquo;
-                  </div>
+                  {previewTranslation && (
+                    <div className="text-[13px] sm:text-sm text-ink-muted">
+                      &ldquo;{previewTranslation}&rdquo;
+                    </div>
+                  )}
                 </div>
 
                 {/* Single-column 48px option rows on phones; 2 columns on sm+ */}

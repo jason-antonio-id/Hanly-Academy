@@ -70,6 +70,44 @@ export function getSpeechTextForQuestion(
   return rawReview || null;
 }
 
+export function shouldShowSentencePinyinForQuestion(
+  question: Pick<QuizQuestion, 'questionKind'>,
+  phase: QuestionAudioPhase
+): boolean {
+  if (phase === 'review') return true;
+  const kind = question.questionKind || 'multiple_choice';
+  return kind !== 'pinyin_type' && kind !== 'arrange_words';
+}
+
+export function getDisplayTranslationForQuestion(
+  question: Pick<QuizQuestion, 'questionKind' | 'translation' | 'sentencePinyin' | 'acceptedPinyin'>,
+  phase: QuestionAudioPhase
+): string | null {
+  const raw = (question.translation || '').trim();
+  if (!raw) return null;
+  if (phase === 'review') return raw;
+
+  const kind = question.questionKind || 'multiple_choice';
+  // Saat ujian berlangsung, hanya soal Ketik Pinyin yang boleh menampilkan instruksi makna;
+  // soal isian, susun kalimat, dan menyimak menyembunyikan terjemahan penuh agar tidak membocorkan jawaban.
+  if (kind !== 'pinyin_type') {
+    return null;
+  }
+
+  const forbiddenTokens = [
+    question.sentencePinyin || '',
+    ...(question.acceptedPinyin || []),
+  ]
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length >= 2);
+
+  const lowerRaw = raw.toLowerCase();
+  if (forbiddenTokens.some((tok) => lowerRaw.includes(tok))) {
+    return null;
+  }
+  return raw;
+}
+
 export interface SpeakChineseOptions {
   rate?: number;
   onStart?: () => void;

@@ -21,6 +21,7 @@ import {
   AiRefineLessonSectionInput,
   AiReviewInput,
   AiReviewOutput,
+  mapAiHttpError,
 } from './types';
 import {
   attachReviewMetadataToQuestions,
@@ -240,15 +241,8 @@ async function postToProxyWithRole(
         bodyErr = JSON.parse(rawText) as typeof bodyErr;
       }
     } catch {}
-    const code = (bodyErr.code || (res.status === 429 ? 'rate_limited' : 'model_error')) as AiGatewayError['code'];
-    throw new AiGatewayError(
-      code,
-      bodyErr.message || bodyErr.error || `Server AI mengembalikan status ${res.status}.`,
-      {
-        retryAfterSec: bodyErr.retryAfterSec,
-        recoverable: code === 'timeout' || code === 'model_error' || res.status >= 500,
-      }
-    );
+    const codeError = mapAiHttpError(res.status, bodyErr);
+    throw codeError;
   }
   const rawBody = await res.text();
   const trimmed = rawBody.trimStart();

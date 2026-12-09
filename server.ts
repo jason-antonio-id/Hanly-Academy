@@ -44,21 +44,37 @@ loadDotEnvFiles();
 const apiRoot = path.resolve(process.cwd(), 'api');
 const isProd = process.env.NODE_ENV === 'production';
 
-async function resolveApiHandler(
-  pathname: string
-): Promise<((req: VercelRequest, res: VercelResponse) => Promise<void> | void) | null> {
+interface ResolvedApiRoute {
+  handler: (req: VercelRequest, res: VercelResponse) => Promise<void> | void;
+  routeParams: Record<string, string>;
+}
+
+async function resolveApiHandler(pathname: string): Promise<ResolvedApiRoute | null> {
   const cleanRel = pathname.replace(/^\/api\/?/, '').replace(/\/+$/, '');
-  if (!cleanRel || cleanRel.includes('..') || cleanRel.startsWith('_lib')) {
+  if (!cleanRel || cleanRel.includes('..')) {
+    return null;
+  }
+  const segments = cleanRel.split('/').filter(Boolean);
+  if (segments.some((seg) => seg.startsWith('_'))) {
     return null;
   }
 
+  let resolved: string | null = null;
+  const routeParams: Record<string, string> = {};
+
   const tsCandidate = path.resolve(apiRoot, `${cleanRel}.ts`);
   const indexCandidate = path.resolve(apiRoot, cleanRel, 'index.ts');
-  const resolved = fs.existsSync(tsCandidate)
-    ? tsCandidate
-    : fs.existsSync(indexCandidate)
-      ? indexCandidate
-      : null;
+  if (fs.existsSync(tsCandidate)) {
+    resolved = tsCandidate;
+  } else if (fs.existsSync(indexCandidate)) {
+    resolved = indexCandidate;
+  } else if (segments.length === 2 && segments[0] === 'ai') {
+    const aiDispatcher = path.resolve(apiRoot, 'ai', '[action].ts');
+    if (fs.existsSync(aiDispatcher)) {
+      resolved = aiDispatcher;
+      routeParams.action = segments[1];
+    }
+  }
 
   if (!resolved || !resolved.startsWith(apiRoot + path.sep)) {
     return null;
@@ -70,7 +86,9 @@ async function resolveApiHandler(
   const mod = (await import(modUrl)) as {
     default?: (req: VercelRequest, res: VercelResponse) => Promise<void> | void;
   };
-  return typeof mod.default === 'function' ? mod.default : null;
+  return typeof mod.default === 'function'
+    ? { handler: mod.default, routeParams }
+    : null;
 }
 
 function adaptQuery(query: Request['query']): Record<string, string | string[]> {
@@ -87,8 +105,8 @@ function adaptQuery(query: Request['query']): Record<string, string | string[]> 
 
 async function handleApiRoute(req: Request, res: Response): Promise<void> {
   try {
-    const handler = await resolveApiHandler(req.path);
-    if (!handler) {
+    const resolved = await resolveApiHandler(req.path);
+    if (!resolved) {
       res.status(404).json({
         code: 'not_found',
         error: `Endpoint API ${req.path} tidak ditemukan.`,
@@ -97,7 +115,7 @@ async function handleApiRoute(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const queryObj = adaptQuery(req.query);
+    const queryObj = { ...adaptQuery(req.query), ...resolved.routeParams };
     const adaptedReq = new Proxy(req, {
       get(target, prop) {
         if (prop === 'query') return queryObj;
@@ -106,7 +124,7 @@ async function handleApiRoute(req: Request, res: Response): Promise<void> {
       },
     }) as unknown as VercelRequest;
 
-    await handler(adaptedReq, res as unknown as VercelResponse);
+    await resolved.handler(adaptedReq, res as unknown as VercelResponse);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Terjadi kesalahan pada server API.';
     console.error(`Error executing API route ${req.path}:`, err);

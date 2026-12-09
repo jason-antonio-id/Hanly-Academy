@@ -6,6 +6,7 @@ import { queueOfflineTutorPrompt, useOfflineAiQueue } from '../../lib/sync/offli
 import {
   buildLocalSessionTitle,
   extractClassDocuments,
+  isAiDemoMode,
   loadAiPresentationPackage,
   requestSessionTitle,
   retrieveTopBm25Chunks,
@@ -511,6 +512,13 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
             </button>
           </div>
         </header>
+
+        {isAiDemoMode() && (
+          <div className="shrink-0 px-4 py-2 bg-warning-soft border-b border-warning-border text-xs text-ink flex items-center gap-2">
+            <span className="material-symbols-outlined text-[16px] text-warning shrink-0">science</span>
+            <span>Mode demo: hasil contoh, bukan dari AI</span>
+          </div>
+        )}
 
         {hasActiveExam && (
           <div className="shrink-0 px-4 py-2.5 bg-warning-soft border-b border-warning-border text-xs text-ink flex items-center gap-2">

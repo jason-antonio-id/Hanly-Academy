@@ -1,8 +1,15 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Badge, Button, Card, Input, PageHeader } from '../components/ui';
 import { StudentAiGate, type StudentAiContextValue } from '../components/ai/StudentAiGate';
 import { AiBadge } from '../components/ai/AiTransparencySheet';
-import { aiGateway, runSimulatedVisionAnalysis, type AiVisionOutput } from '../services/ai';
+import {
+  AiGatewayError,
+  aiGateway,
+  isAiDemoMode,
+  runSimulatedVisionAnalysis,
+  type AiVisionOutput,
+} from '../services/ai';
 import { getStudentDailyUsage, STUDENT_DAILY_LIMITS } from '../store/aiConsentStore';
 import { dbActions, useDb } from '../store/db';
 import { speakChineseText } from '../utils/chineseAudio';
@@ -16,6 +23,7 @@ import {
 
 const MAX_IMAGE_EDGE = 1024;
 const JPEG_QUALITY = 0.7;
+const MAX_COMPRESSED_BASE64_LEN = 1_800_000;
 
 const QUICK_SAMPLE_HINTS = [
   { label: 'Gelas & Air', hint: 'gelas' },
@@ -43,30 +51,39 @@ async function compressImageToJpegBase64(file: File): Promise<{
     image.src = dataUrlRaw;
   });
 
-  const ratio = Math.min(1, MAX_IMAGE_EDGE / Math.max(img.width || 1, img.height || 1));
-  const width = Math.max(1, Math.round((img.width || MAX_IMAGE_EDGE) * ratio));
-  const height = Math.max(1, Math.round((img.height || MAX_IMAGE_EDGE) * ratio));
+  const encodePass = (edge: number, quality: number) => {
+    const ratio = Math.min(1, edge / Math.max(img.width || 1, img.height || 1));
+    const width = Math.max(1, Math.round((img.width || edge) * ratio));
+    const height = Math.max(1, Math.round((img.height || edge) * ratio));
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx2d = canvas.getContext('2d');
-  if (!ctx2d) {
-    throw new Error('Perangkat tidak mendukung pemrosesan gambar kanvas.');
-  }
-  ctx2d.drawImage(img, 0, 0, width, height);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx2d = canvas.getContext('2d');
+    if (!ctx2d) {
+      throw new Error('Perangkat tidak mendukung pemrosesan gambar kanvas.');
+    }
+    ctx2d.drawImage(img, 0, 0, width, height);
 
-  const compressedUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
-  const commaIdx = compressedUrl.indexOf(',');
-  const base64 = commaIdx >= 0 ? compressedUrl.slice(commaIdx + 1) : compressedUrl;
-  const sizeKB = Math.max(1, Math.round((base64.length * 0.75) / 1024));
-
-  return {
-    dataUrl: compressedUrl,
-    base64,
-    mimeType: 'image/jpeg',
-    sizeKB,
+    const compressedUrl = canvas.toDataURL('image/jpeg', quality);
+    const commaIdx = compressedUrl.indexOf(',');
+    const base64 = commaIdx >= 0 ? compressedUrl.slice(commaIdx + 1) : compressedUrl;
+    const sizeKB = Math.max(1, Math.round((base64.length * 0.75) / 1024));
+    return { dataUrl: compressedUrl, base64, mimeType: 'image/jpeg', sizeKB };
   };
+
+  const passes = [
+    { edge: MAX_IMAGE_EDGE, quality: JPEG_QUALITY },
+    { edge: 896, quality: 0.55 },
+    { edge: 768, quality: 0.42 },
+  ];
+
+  let out = encodePass(passes[0].edge, passes[0].quality);
+  for (let i = 1; i < passes.length && out.base64.length > MAX_COMPRESSED_BASE64_LEN; i++) {
+    out = encodePass(passes[i].edge, passes[i].quality);
+  }
+
+  return out;
 }
 
 interface FotoKataInnerProps {
@@ -89,6 +106,7 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
   setResult,
 }) => {
   const { db } = useDb();
+  const navigate = useNavigate();
 
   const [imageBase64, setImageBase64] = useState<string>('');
   const [mimeType, setMimeType] = useState<string>('image/jpeg');
@@ -96,6 +114,8 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
   const [hintLabel, setHintLabel] = useState<string>('');
   const [analyzing, setAnalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorNeedsConsentAction, setErrorNeedsConsentAction] = useState(false);
+  const demoMode = isAiDemoMode();
   const connectivity = useConnectivity();
   const offlineQueue = useOfflineAiQueue();
   const pendingVisionCount = offlineQueue.filter((q) => q.type === 'vision').length;
@@ -141,6 +161,7 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
     setImageSizeKB(0);
     setResult(null);
     setErrorMsg(null);
+    setErrorNeedsConsentAction(false);
     if (cameraInputRef.current) cameraInputRef.current.value = '';
     if (galleryInputRef.current) galleryInputRef.current.value = '';
   };
@@ -173,6 +194,7 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
 
     setAnalyzing(true);
     setErrorMsg(null);
+    setErrorNeedsConsentAction(false);
     try {
       const res = await aiGateway.analyzePhoto(
         {
@@ -190,7 +212,17 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
         showToast('Menampilkan pengenalan contoh cepat.');
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengenali benda pada foto.');
+      const message = err instanceof Error ? err.message : 'Gagal mengenali benda pada foto.';
+      const isConsentOrAccess =
+        (err instanceof AiGatewayError &&
+          (err.httpStatus === 403 ||
+            (err.code === 'unapproved_mode' &&
+              err.httpStatus !== 503 &&
+              err.httpStatus !== 401 &&
+              /kelas|aktif|persetujuan|izin|anggota/i.test(err.message)))) ||
+        /belum diaktifkan oleh pengajar|bukan anggota aktif|persetujuan/i.test(message);
+      setErrorMsg(message);
+      setErrorNeedsConsentAction(isConsentOrAccess);
     } finally {
       setAnalyzing(false);
     }
@@ -254,6 +286,12 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
 
   return (
     <div className="space-y-4">
+      {demoMode && (
+        <div className="p-3 rounded-xl bg-warning-soft border border-warning-border text-xs text-ink flex items-center gap-2">
+          <span className="material-symbols-outlined text-[16px] text-warning shrink-0">science</span>
+          <span>Mode demo: hasil contoh, bukan dari AI</span>
+        </div>
+      )}
       <Card padding="md" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <AiBadge label="Foto Kata" variant="subtle" />
@@ -384,8 +422,20 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
       </Card>
 
       {errorMsg && (
-        <Card padding="md" className="bg-danger-soft border-danger-border text-danger text-xs font-medium">
-          {errorMsg}
+        <Card padding="md" className="bg-danger-soft border-danger-border text-danger text-xs font-medium space-y-2">
+          <p>{errorMsg}</p>
+          {errorNeedsConsentAction && (
+            <div>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="verified_user"
+                onClick={() => navigate('/siswa/pengaturan')}
+              >
+                Periksa Persetujuan
+              </Button>
+            </div>
+          )}
         </Card>
       )}
 

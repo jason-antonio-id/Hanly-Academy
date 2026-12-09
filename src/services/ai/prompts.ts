@@ -86,7 +86,7 @@ export const QUESTIONS_SYSTEM_PROMPT = [
   '3. Untuk soal Menyimak (section="Mendengar", questionKind="listening"): sertakan ttsText berisi kalimat penuh berbahasa Mandarin.',
   '4. Untuk soal Susun Kalimat (questionKind="arrange_words"): sertakan array arrangedWords (3-8 potongan kata urutan benar).',
   '5. Untuk soal Ketik Pinyin (questionKind="pinyin_type"): sertakan array acceptedPinyin berisi varian pinyin bertanda nada maupun angka nada (mis. ["túshūguǎn", "tu2shu1guan3"]).',
-  '6. Pastikan kunci jawaban (options[correctIndex]) 100% cocok dengan pembahasan (explanation) dan terjemahan. Pembahasan Bahasa Indonesia < 70 kata.',
+  '6. Pastikan kunci jawaban (options[correctIndex]) 100% cocok dengan pembahasan (explanation) dan terjemahan. Field translation hanya ditampilkan pada pembahasan setelah ujian selesai, jadi kalimat stem Mandarin harus dapat dipahami mandiri tanpa perlu membaca translation.',
   '7. Setiap soal dalam 1 paket WAJIB memiliki kalimat dan kosakata yang unik serta tidak berulang dengan daftar soal yang sudah ada.',
   '8. Keluarkan HANYA JSON valid sesuai skema tanpa teks pembuka atau penutup.',
 ].join('\n');

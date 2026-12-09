@@ -179,7 +179,7 @@ export async function fetchQuizzesAndAttempts(options: {
           : undefined;
         return {
           id,
-          quizId: String(a.quiz_id || ''),
+          quizId: simQuizIdByRowId.get(String(a.quiz_id || '')) || String(a.quiz_id || ''),
           studentId: String(a.student_id || ''),
           startedAt: String(a.started_at || ''),
           deadlineAt: String(a.deadline_at || ''),
@@ -220,7 +220,7 @@ export async function fetchQuizzesAndAttempts(options: {
         const quiz = quizById.get(a.quiz_id);
         const mapped: AttemptEntity = {
           id: a.id,
-          quizId: a.quiz_id,
+          quizId: simQuizIdByRowId.get(a.quiz_id) || a.quiz_id,
           studentId: a.student_id,
           startedAt: a.started_at,
           deadlineAt: a.deadline_at,
@@ -561,7 +561,10 @@ export async function submitQuizAttemptToSupabase(params: {
   }
 
   const res = data as unknown as SubmitAttemptRpcResult;
-  const isGradedAndVisible = res.status === 'dinilai' && typeof res.score === 'number' && typeof res.percentage === 'number';
+  const isGradedAndVisible =
+    (res.status === 'dinilai' || (!res.status && typeof res.score === 'number')) &&
+    typeof res.score === 'number' &&
+    typeof res.percentage === 'number';
   withApplyingRemoteSync(() => {
     const db = getDbSnapshot();
     const updatedAttempts = db.attempts.map((a) =>
@@ -573,10 +576,11 @@ export async function submitQuizAttemptToSupabase(params: {
             percentage: isGradedAndVisible ? (res.percentage as number) : 0,
             originalScore: isGradedAndVisible ? (res.score as number) : undefined,
             originalPercentage: isGradedAndVisible ? (res.percentage as number) : undefined,
-            status: res.status || ('dikirim' as const),
+            status: res.status || (isGradedAndVisible ? ('dinilai' as const) : ('dikirim' as const)),
             releasedAt: res.releasedAt ?? (isGradedAndVisible ? new Date().toISOString() : undefined),
             submittedAt: a.submittedAt || new Date().toISOString(),
-            revealedKeys: Array.isArray(res.keys) && res.keys.length > 0 ? res.keys : undefined,
+            revealedKeys:
+              Array.isArray(res.keys) && res.keys.length > 0 ? res.keys : a.revealedKeys,
           }
         : a
     );

@@ -23,6 +23,7 @@ import {
   getDbSnapshot,
   persistDb,
 } from '../../../store/persistence';
+import { getAttemptVisibility } from '../../../store/selectors';
 import {
   clearOutboxStore,
   enqueueOutboxOrdered,
@@ -355,8 +356,20 @@ export function applyHydrateSnapshotWithTombstones(
     userId
   );
 
+  const currentAttemptById = new Map((current.attempts || []).map((a) => [a.id, a]));
+  const quizById = new Map((rawNextDb.quizzes || []).map((q) => [q.id, q]));
+  const mergedAttempts = (rawNextDb.attempts || []).map((att) => {
+    if (att.revealedKeys && att.revealedKeys.length > 0) return att;
+    const prev = currentAttemptById.get(att.id);
+    if (!prev?.revealedKeys?.length) return att;
+    const targetQuiz = quizById.get(att.quizId);
+    if (!getAttemptVisibility(att, targetQuiz).canSeeReview) return att;
+    return { ...att, revealedKeys: prev.revealedKeys };
+  });
+
   const filteredNext: HanlyDatabase = stripLegacyMarketSimData({
     ...rawNextDb,
+    attempts: mergedAttempts,
     classes: classesRes.kept,
     materials: matsRes.kept,
     quizzes: quizzesRes.kept,

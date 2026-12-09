@@ -1,11 +1,13 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireAuthUser } from '../_lib/auth.js';
-import { checkAiKillSwitch, createGeminiClient } from '../_lib/gemini.js';
-import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http.js';
-import { TITLE_SYSTEM_PROMPT } from '../_lib/prompts.js';
-import { evaluateXiaoBaoText, OFF_TOPIC_SESSION_TITLE } from '../_lib/xiaoBaoGuard.js';
-import { getServerEnv } from '../_lib/supabase.js';
-import { ChatTitleRequestSchema } from '../_lib/validation.js';
+import { requireAuthUser } from '../../_lib/auth.js';
+import { checkAiKillSwitch, createGeminiClient, ThinkingLevel } from '../../_lib/gemini.js';
+import { getJsonBody, methodNotAllowed, sendJson } from '../../_lib/http.js';
+import { TITLE_SYSTEM_PROMPT } from '../../_lib/prompts.js';
+import { evaluateXiaoBaoText, OFF_TOPIC_SESSION_TITLE } from '../../_lib/xiaoBaoGuard.js';
+import { getServerEnv } from '../../_lib/supabase.js';
+import { ChatTitleRequestSchema } from '../../_lib/validation.js';
+
+const TITLE_TIMEOUT_MS = 20_000;
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   if (req.method !== 'POST') {
@@ -37,16 +39,26 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     .slice(0, 6)
     .join(' ');
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const ai = createGeminiClient(env.geminiApiKey);
-    const response = await ai.models.generateContent({
+    const work = ai.models.generateContent({
       model: env.geminiModelLite,
       contents: [{ role: 'user', parts: [{ text: parsed.data.firstMessage }] }],
-      config: { systemInstruction: TITLE_SYSTEM_PROMPT },
+      config: {
+        systemInstruction: TITLE_SYSTEM_PROMPT,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
     });
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('AI_TIMEOUT')), TITLE_TIMEOUT_MS);
+    });
+    const response = await Promise.race([work, timeoutPromise]);
     const clean = (response.text || '').replace(/["'*#]/g, '').trim();
     sendJson(res, 200, { title: clean ? clean.split(/\s+/).slice(0, 6).join(' ') : fallback });
   } catch {
     sendJson(res, 200, { title: fallback || 'Obrolan Baru' });
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }

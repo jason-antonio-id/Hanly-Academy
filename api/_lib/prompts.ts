@@ -30,7 +30,7 @@ export const QUESTIONS_SYSTEM_PROMPT = [
   '3. Untuk section="Mendengar" / questionKind="listening", sertakan ttsText berisi kalimat Mandarin penuh.',
   '4. Untuk questionKind="arrange_words", sertakan array arrangedWords (3-8 potongan kata urutan benar).',
   '5. Untuk questionKind="pinyin_type", sertakan array acceptedPinyin berisi varian pinyin bertanda nada dan angka nada.',
-  '6. Pastikan options[correctIndex] 100% cocok dengan explanation (< 70 kata Bahasa Indonesia) dan setiap soal menggunakan kalimat unik tanpa pengulangan.',
+  '6. Pastikan options[correctIndex] 100% cocok dengan explanation (< 70 kata Bahasa Indonesia) dan setiap soal menggunakan kalimat unik tanpa pengulangan. Field translation hanya ditampilkan setelah ujian selesai, sehingga kalimat stem Mandarin harus mandiri.',
   '7. Keluarkan HANYA JSON array of questions valid sesuai skema.',
 ].join('\n');
 

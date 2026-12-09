@@ -7,7 +7,7 @@ import { getDbSnapshot, persistDb } from '../../store/persistence';
 import type { AiFeatureKind, AiRunEntity, StudentAiFeatureKey } from '../../store/types';
 import { deterministicHash } from './cache';
 import { assertNoStudentPrivacyLeak, PROMPT_VERSION } from './prompts';
-import { AiCallResult, AiGatewayError, AiMode } from './types';
+import { AiCallResult, AiGatewayError, AiMode, mapAiHttpError } from './types';
 import {
   parseAndValidateSpeechOutput,
   parseAndValidateTutorOutput,
@@ -335,17 +335,14 @@ export async function streamServerAiChat(params: {
   });
 
   if (!res.ok) {
-    let errBody: { code?: string; message?: string; error?: string } = {};
+    let errBody: { code?: string; message?: string; error?: string; retryAfterSec?: number } = {};
     try {
       const txt = await res.text();
       if (txt && !txt.trimStart().startsWith('<')) {
         errBody = JSON.parse(txt) as typeof errBody;
       }
     } catch {}
-    throw new AiGatewayError(
-      (errBody.code as AiGatewayError['code']) || (res.status === 429 ? 'rate_limited' : 'model_error'),
-      errBody.message || errBody.error || `Server AI mengembalikan status ${res.status}.`
-    );
+    throw mapAiHttpError(res.status, errBody);
   }
 
   const ctype = res.headers?.get?.('content-type') || '';
@@ -400,7 +397,11 @@ export async function streamServerAiChat(params: {
         } else if (evt.type === 'done' && evt.output) {
           finalPayload = parseAndValidateTutorOutput(evt.output, citations);
         } else if (evt.type === 'error') {
-          throw new AiGatewayError('model_error', evt.error || 'Gagal menerima streaming AI.');
+          const evtObj = evt as { code?: string; error?: string };
+          throw new AiGatewayError(
+            evtObj.code === 'timeout' ? 'timeout' : 'model_error',
+            evtObj.error || 'Gagal menerima streaming AI.'
+          );
         }
       } catch (e) {
         if (e instanceof AiGatewayError) throw e;

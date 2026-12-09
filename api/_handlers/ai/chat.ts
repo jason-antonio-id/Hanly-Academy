@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireAuthUser } from '../_lib/auth.js';
+import { requireAuthUser } from '../../_lib/auth.js';
 import {
   checkAiKillSwitch,
   checkStudentClassAccessAndConsent,
@@ -11,19 +11,22 @@ import {
   hasActiveStudentExamInSupabase,
   logAiRunMetadata,
   retrieveSupabaseClassContext,
+  ThinkingLevel,
   XIAO_BAO_SAFETY_SETTINGS,
-} from '../_lib/gemini.js';
-import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http.js';
-import { sanitizeFreeText, SERVER_PROMPT_VERSION, TUTOR_SYSTEM_PROMPT } from '../_lib/prompts.js';
+} from '../../_lib/gemini.js';
+import { getJsonBody, methodNotAllowed, sendJson } from '../../_lib/http.js';
+import { sanitizeFreeText, SERVER_PROMPT_VERSION, TUTOR_SYSTEM_PROMPT } from '../../_lib/prompts.js';
 import {
   ACTIVE_EXAM_REFUSAL,
   buildRefusalTutorPayload,
   evaluateXiaoBaoInputGuard,
   normalizeTutorServerOutput,
   OFF_TOPIC_REFUSAL,
-} from '../_lib/xiaoBaoGuard.js';
-import { getServerEnv } from '../_lib/supabase.js';
-import { ChatRequestSchema } from '../_lib/validation.js';
+} from '../../_lib/xiaoBaoGuard.js';
+import { getServerEnv } from '../../_lib/supabase.js';
+import { ChatRequestSchema } from '../../_lib/validation.js';
+
+const CHAT_TIMEOUT_MS = 20_000;
 
 function sendTutorPayload(
   res: VercelResponse,
@@ -134,6 +137,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         systemInstruction: TUTOR_SYSTEM_PROMPT,
         userPrompt,
         safetySettings: XIAO_BAO_SAFETY_SETTINGS,
+        thinkingLevel: ThinkingLevel.LOW,
+        timeoutMs: CHAT_TIMEOUT_MS,
       });
       const normalized = normalizeTutorServerOutput(out, citations);
       const answer = String(normalized.answer || '');
@@ -170,13 +175,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         res.end();
         return;
       }
+      const isTimeout = err instanceof Error && err.message === 'AI_TIMEOUT';
       res.write(
         `data: ${JSON.stringify({
           type: 'error',
-          error:
-            err instanceof Error && err.message === 'AI_TIMEOUT'
-              ? 'Waktu tunggu Tutor Xiao Bao habis.'
-              : 'Gagal menerima respons dari Gemini.',
+          code: isTimeout ? 'timeout' : 'model_error',
+          error: isTimeout
+            ? 'Waktu tunggu Tutor Xiao Bao habis. Silakan coba lagi.'
+            : 'Gagal menerima respons dari Gemini.',
         })}\n\n`
       );
       res.end();
@@ -191,6 +197,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       systemInstruction: TUTOR_SYSTEM_PROMPT,
       userPrompt,
       safetySettings: XIAO_BAO_SAFETY_SETTINGS,
+      thinkingLevel: ThinkingLevel.LOW,
+      timeoutMs: CHAT_TIMEOUT_MS,
     });
     const normalized = normalizeTutorServerOutput(out, citations);
     const hash = crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex').slice(0, 16);

@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import { QuizAnswerValue, getQuestionKind } from '../../store/db';
 import { QuizQuestion } from '../../types';
-import { getSpeechTextForQuestion } from '../../utils/chineseAudio';
+import {
+  getDisplayTranslationForQuestion,
+  getSpeechTextForQuestion,
+  shouldShowSentencePinyinForQuestion,
+} from '../../utils/chineseAudio';
 import { RichText } from '../RichText';
 import { Button, Card, IconButton, Input } from '../ui';
 import { ListeningAudioPlayer } from './ListeningAudioPlayer';
@@ -54,6 +58,9 @@ export const ExamQuestionBody: React.FC<ExamQuestionBodyProps> = ({
   const currentTyped: string = typeof answer === 'string' ? answer : '';
   const maxReplay = question.replayLimit ?? 0;
   const examSpeechText = getSpeechTextForQuestion(question, 'exam');
+  const examTranslation = getDisplayTranslationForQuestion(question, 'exam');
+  const canShowSentencePinyin =
+    showPinyin && shouldShowSentencePinyinForQuestion(question, 'exam') && Boolean(question.sentencePinyin);
   const canShowExamAudioButton =
     qKind === 'listening'
       ? Boolean(examSpeechText || question.audioAttachment)
@@ -181,12 +188,12 @@ export const ExamQuestionBody: React.FC<ExamQuestionBodyProps> = ({
         <div className="font-chinese font-semibold text-2xl sm:text-3xl text-ink leading-relaxed break-words">
           <RichText html={question.sentenceChinese || question.stemHanzi || ''} renderBlankSlot />
         </div>
-        {showPinyin && qKind !== 'pinyin_type' && question.sentencePinyin && (
+        {canShowSentencePinyin && (
           <p className="text-sm text-primary-dark font-medium leading-relaxed">{question.sentencePinyin}</p>
         )}
-        {question.translation && (
+        {examTranslation && (
           <p className="text-xs sm:text-sm text-ink-muted bg-canvas p-3 rounded-lg border border-line leading-relaxed">
-            {question.translation}
+            {examTranslation}
           </p>
         )}
       </div>

@@ -103,6 +103,17 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
 
   const activeOverrides = userRole === 'guru' ? draftOverrides : attempt.questionOverrides;
 
+  const getQKeyReady = (idx: number) =>
+    userRole === 'guru' || isQuestionKeyReady(questions[idx], idx, attempt.revealedKeys);
+  const isAttemptGraded = attempt.status === 'dinilai';
+  const isGradedPerfect = isAttemptGraded && attempt.percentage === 100;
+
+  const getIsQuestionOutcomeKnown = (idx: number) => {
+    if (activeOverrides?.[idx]) return true;
+    if (getQKeyReady(idx)) return true;
+    return isGradedPerfect && isAnswerPresent(getRawAnswer(attempt.answers, idx));
+  };
+
   const getAutoCorrect = (idx: number) => {
     const q = questions[idx];
     if (!q) return false;
@@ -112,12 +123,21 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
   const getIsQuestionCorrect = (idx: number) => {
     const override = activeOverrides?.[idx];
     if (override) return override.isCorrect;
-    return getAutoCorrect(idx);
+    if (getQKeyReady(idx)) return getAutoCorrect(idx);
+    if (isGradedPerfect && isAnswerPresent(getRawAnswer(attempt.answers, idx))) return true;
+    return false;
   };
 
   const autoCorrectCount = questions.filter((_, idx) => getAutoCorrect(idx)).length;
+  const allOutcomesKnown =
+    totalQuestions > 0 && questions.every((_, idx) => getIsQuestionOutcomeKnown(idx));
   const correctCount = questions.filter((_, idx) => getIsQuestionCorrect(idx)).length;
-  const wrongCount = totalQuestions - correctCount;
+  const wrongCount = questions.filter(
+    (_, idx) => getIsQuestionOutcomeKnown(idx) && !getIsQuestionCorrect(idx)
+  ).length;
+  const isAllCorrectSummary =
+    totalQuestions > 0 &&
+    (correctCount === totalQuestions || (isGradedPerfect && wrongCount === 0));
 
   const overrideCount = Object.keys(draftOverrides).length;
   const isManuallyModified =
@@ -189,13 +209,19 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
   const currentQ = questions[safeIdx];
   const currentUserAnswer = getRawAnswer(attempt.answers, safeIdx);
   const hasAnswered = isAnswerPresent(currentUserAnswer);
-  const keyReady =
-    userRole === 'guru' || isQuestionKeyReady(currentQ, safeIdx, attempt.revealedKeys);
-  const isCurrentCorrect = currentQ && keyReady ? getIsQuestionCorrect(safeIdx) : false;
+  const keyReady = getQKeyReady(safeIdx);
+  const outcomeKnown = getIsQuestionOutcomeKnown(safeIdx);
+  const isCurrentCorrect = currentQ && outcomeKnown ? getIsQuestionCorrect(safeIdx) : false;
   const isCurrentOverridden = Boolean(activeOverrides?.[safeIdx]);
   const currentPoints = currentQ?.points ?? 10;
   const qKind = currentQ ? getQuestionKind(currentQ) : 'multiple_choice';
-  const correctIndex = Number(currentQ?.correctIndex ?? -1);
+  const rawCorrectIndex = Number(currentQ?.correctIndex ?? -1);
+  const correctIndex =
+    rawCorrectIndex >= 0
+      ? rawCorrectIndex
+      : isGradedPerfect && isCurrentCorrect && typeof currentUserAnswer === 'number'
+      ? currentUserAnswer
+      : -1;
   const reviewSpeechText = currentQ ? getSpeechTextForQuestion(currentQ, 'review') : null;
 
   const previewAttempt: AttemptEntity =
@@ -234,16 +260,20 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
       ? 'Menyimak'
       : currentQ?.type || 'Pilihan Ganda';
 
-  const statusTone = !keyReady
-    ? 'warning'
+  const statusTone = !outcomeKnown
+    ? isAttemptGraded
+      ? 'primary'
+      : 'warning'
     : isCurrentCorrect
     ? 'success'
     : hasAnswered
     ? 'danger'
     : 'warning';
 
-  const statusText = !keyReady
-    ? 'Menunggu penilaian'
+  const statusText = !outcomeKnown
+    ? isAttemptGraded
+      ? 'Sudah Dinilai'
+      : 'Menunggu penilaian'
     : isCurrentCorrect
     ? `Benar (+${currentPoints})`
     : hasAnswered
@@ -330,19 +360,20 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
               >
                 {questions.map((q, qIdx) => {
                   const isSelected = safeIdx === qIdx;
-                  const qKeyReady =
-                    userRole === 'guru' || isQuestionKeyReady(q, qIdx, attempt.revealedKeys);
-                  const isCorrect = qKeyReady ? getIsQuestionCorrect(qIdx) : false;
+                  const qOutcomeKnown = getIsQuestionOutcomeKnown(qIdx);
+                  const isCorrect = qOutcomeKnown ? getIsQuestionCorrect(qIdx) : false;
                   const isAnswered = isAnswerPresent(getRawAnswer(attempt.answers, qIdx));
                   const isFlagged = attempt.flagged?.includes(qIdx);
                   const isFilteredOut =
-                    (filterMode === 'benar' && (!qKeyReady || !isCorrect)) ||
-                    (filterMode === 'salah' && (!qKeyReady || isCorrect)) ||
+                    (filterMode === 'benar' && (!qOutcomeKnown || !isCorrect)) ||
+                    (filterMode === 'salah' && (!qOutcomeKnown || isCorrect)) ||
                     (filterMode === 'ragu' && !isFlagged);
 
                   let pillTone = 'bg-surface text-ink border-line hover:border-line-strong';
-                  if (!qKeyReady) {
-                    pillTone = 'bg-warning-soft text-warning border-warning-border';
+                  if (!qOutcomeKnown) {
+                    pillTone = isAttemptGraded
+                      ? 'bg-primary-soft text-primary border-primary-border'
+                      : 'bg-warning-soft text-warning border-warning-border';
                   } else if (isCorrect) {
                     pillTone = 'bg-success-soft text-success border-success-border font-semibold';
                   } else if (isAnswered) {
@@ -490,8 +521,10 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
 
                   <div
                     className={`p-3.5 rounded-xl border text-xs space-y-1 min-w-0 ${
-                      !keyReady
-                        ? 'bg-warning-soft border-warning-border text-ink'
+                      !outcomeKnown
+                        ? isAttemptGraded
+                          ? 'bg-primary-soft border-primary-border text-ink'
+                          : 'bg-warning-soft border-warning-border text-ink'
                         : isCurrentCorrect
                         ? 'bg-success-soft border-success-border text-ink'
                         : hasAnswered
@@ -512,6 +545,17 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
                         {getQuestionCorrectLabel(currentQ)}
                       </p>
                     </div>
+                  ) : isGradedPerfect && isCurrentCorrect ? (
+                    <div className="p-3.5 rounded-xl border bg-success-soft border-success-border text-xs space-y-1 min-w-0">
+                      <p className="text-ink-muted">Kunci Resmi</p>
+                      <p className="font-semibold text-sm text-success break-words">
+                        {formatStudentAnswerLabel(currentQ, currentUserAnswer)} · Sesuai Penilaian (100% Benar)
+                      </p>
+                    </div>
+                  ) : isAttemptGraded ? (
+                    <div className="p-3.5 rounded-xl border bg-canvas border-line text-xs text-ink">
+                      Evaluasi telah dinilai oleh pengajar (skor akhir {attempt.percentage}%).
+                    </div>
                   ) : (
                     <div className="p-3.5 rounded-xl border bg-warning-soft border-warning-border text-xs text-ink">
                       Menunggu penilaian — kunci jawaban resmi akan tersedia setelah sinkronisasi selesai.
@@ -524,11 +568,13 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
                     <div className="space-y-3">
                       {currentQ.options.map((opt, optIdx) => {
                         const isUserChoice = hasAnswered && currentUserAnswer === optIdx;
-                        const isCorrectAnswer = keyReady && optIdx === correctIndex;
+                        const isCorrectAnswer =
+                          (keyReady && optIdx === correctIndex) ||
+                          (isGradedPerfect && isCurrentCorrect && isUserChoice);
                         let optBg = 'bg-canvas border-line text-ink';
                         if (isCorrectAnswer) {
                           optBg = 'bg-success-soft border-success-border text-ink';
-                        } else if (isUserChoice && keyReady) {
+                        } else if (isUserChoice && outcomeKnown) {
                           optBg = 'bg-danger-soft border-danger-border text-ink';
                         } else if (isUserChoice) {
                           optBg = 'bg-primary-soft border-primary-border text-ink';
@@ -544,7 +590,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
                                 className={`w-7 h-7 rounded-lg flex items-center justify-center font-semibold text-xs shrink-0 ${
                                   isCorrectAnswer
                                     ? 'bg-success text-white'
-                                    : isUserChoice && keyReady
+                                    : isUserChoice && outcomeKnown
                                     ? 'bg-danger text-white'
                                     : 'bg-surface border border-line text-ink'
                                 }`}
@@ -568,7 +614,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
                                 <Badge tone="success">Pilihan Tepat</Badge>
                               )}
                               {isUserChoice && !isCorrectAnswer && (
-                                <Badge tone={keyReady ? 'danger' : 'primary'}>Pilihan Siswa</Badge>
+                                <Badge tone={outcomeKnown ? 'danger' : 'primary'}>Pilihan Siswa</Badge>
                               )}
                               {isCorrectAnswer && !isUserChoice && (
                                 <Badge tone="success">Kunci Resmi</Badge>
@@ -616,9 +662,19 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
               <div className="flex items-center justify-between gap-2 border-b border-line pb-3">
                 <h4 className="text-sm font-semibold text-ink">Ringkasan Jawaban</h4>
                 <span className="text-xs text-ink-muted tabular-nums">
-                  {correctCount} Benar · {wrongCount} Salah
+                  {allOutcomesKnown
+                    ? `${correctCount} Benar · ${wrongCount} Salah`
+                    : isAttemptGraded
+                    ? `Skor ${attempt.percentage}% · Dinilai`
+                    : `${correctCount} Benar · ${wrongCount} Salah`}
                 </span>
               </div>
+
+              {isAllCorrectSummary && (
+                <div className="p-3 rounded-xl bg-success-soft border border-success-border text-xs font-medium text-success">
+                  Semua jawaban benar! Seluruh butir soal terjawab dengan tepat.
+                </div>
+              )}
 
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-lg bg-primary-soft text-primary border border-primary-border flex items-center justify-center font-semibold text-base shrink-0">

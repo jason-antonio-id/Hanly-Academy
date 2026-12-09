@@ -1,13 +1,16 @@
 import React, { useCallback, useState } from 'react';
 import { Badge, Button, Card } from '../ui';
+import { useAuth } from '../../context/AuthContext';
 import { useDb } from '../../store/db';
 import { getDbSnapshot } from '../../store/persistence';
 import { getAccessToken, isSupabaseConfigured, supabase } from '../../lib/supabase/client';
 import {
   assertNoStudentPrivacyLeak,
+  DEFAULT_AI_MODEL,
   isAiDemoMode,
   probeAiServerHealth,
   resolveAiMode,
+  type ServerHealthProbeResult,
 } from '../../services/ai';
 import { getClassAiConsent, STUDENT_DAILY_LIMITS } from '../../store/aiConsentStore';
 import { showToast } from '../../utils/toast';
@@ -159,9 +162,23 @@ export async function runAllAiDiagnosticChecks(): Promise<DiagnosticCheckItem[]>
 }
 
 export const AiDiagnosticsPanel: React.FC = () => {
+  const { user } = useAuth();
   const { db } = useDb();
+  const isGuru = user?.role === 'guru';
   const [checks, setChecks] = useState<DiagnosticCheckItem[] | null>(null);
   const [running, setRunning] = useState(false);
+  const [aiConn, setAiConn] = useState<ServerHealthProbeResult | null>(null);
+  const [aiConnLoading, setAiConnLoading] = useState(false);
+
+  const handleTestAiConnection = useCallback(async () => {
+    setAiConnLoading(true);
+    try {
+      const res = await probeAiServerHealth(true);
+      setAiConn(res);
+    } finally {
+      setAiConnLoading(false);
+    }
+  }, []);
 
   const handleRun = useCallback(async () => {
     setRunning(true);
@@ -251,6 +268,70 @@ export const AiDiagnosticsPanel: React.FC = () => {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {isGuru && (
+        <div className="pt-3 border-t border-line space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-semibold text-ink">Tes Koneksi AI</h4>
+              <p className="text-xs text-ink-muted">
+                Periksa status variabel server tanpa menampilkan nilai kunci rahasia.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              icon="health_and_safety"
+              loading={aiConnLoading}
+              onClick={handleTestAiConnection}
+            >
+              Tes Koneksi AI
+            </Button>
+          </div>
+
+          {aiConn ? (
+            <div className="divide-y divide-line rounded-xl border border-line bg-canvas overflow-hidden text-xs">
+              <div className="px-3.5 py-2 flex items-center justify-between gap-2">
+                <span className="font-medium text-ink">
+                  GEMINI<span>_</span>API_KEY terisi
+                </span>
+                <Badge tone={aiConn.geminiKeyConfigured ? 'success' : 'danger'}>
+                  {aiConn.geminiKeyConfigured ? 'Ya' : 'Tidak'}
+                </Badge>
+              </div>
+              <div className="px-3.5 py-2 flex items-center justify-between gap-2">
+                <span className="font-medium text-ink">SUPABASE_URL terisi</span>
+                <Badge tone={aiConn.supabaseUrlConfigured ? 'success' : 'danger'}>
+                  {aiConn.supabaseUrlConfigured ? 'Ya' : 'Tidak'}
+                </Badge>
+              </div>
+              <div className="px-3.5 py-2 flex items-center justify-between gap-2">
+                <span className="font-medium text-ink">SERVICE_ROLE_KEY terisi</span>
+                <Badge tone={aiConn.serviceRoleKeyConfigured ? 'success' : 'danger'}>
+                  {aiConn.serviceRoleKeyConfigured ? 'Ya' : 'Tidak'}
+                </Badge>
+              </div>
+              <div className="px-3.5 py-2 flex items-center justify-between gap-2">
+                <span className="font-medium text-ink">Model aktif</span>
+                <span className="text-ink-muted font-mono">{aiConn.model || DEFAULT_AI_MODEL}</span>
+              </div>
+              <div className="px-3.5 py-2 flex items-center justify-between gap-2">
+                <span className="font-medium text-ink">Mode demo</span>
+                <Badge tone={aiConn.demoMode ? 'warning' : 'neutral'}>
+                  {aiConn.demoMode ? 'Aktif' : 'Tidak'}
+                </Badge>
+              </div>
+              {aiConn.error && (
+                <div className="px-3.5 py-2 text-danger bg-danger-soft">{aiConn.error}</div>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-ink-muted">
+              Tekan &ldquo;Tes Koneksi AI&rdquo; untuk memeriksa status konfigurasi Gemini &amp; Supabase di server.
+            </p>
+          )}
         </div>
       )}
     </Card>

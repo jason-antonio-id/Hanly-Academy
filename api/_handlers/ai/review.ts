@@ -1,16 +1,17 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireAuthUser } from '../_lib/auth.js';
+import { requireAuthUser } from '../../_lib/auth.js';
 import {
   checkAiKillSwitch,
   createGeminiClient,
   enforceAiQuotasAndRateLimits,
   enforcePrivacyPayload,
   generateJsonWithRetry,
-} from '../_lib/gemini.js';
-import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http.js';
-import { REVIEW_SYSTEM_PROMPT, SERVER_PROMPT_VERSION } from '../_lib/prompts.js';
-import { getServerEnv } from '../_lib/supabase.js';
-import { ReviewRequestSchema } from '../_lib/validation.js';
+  ThinkingLevel,
+} from '../../_lib/gemini.js';
+import { getJsonBody, methodNotAllowed, sendJson } from '../../_lib/http.js';
+import { REVIEW_SYSTEM_PROMPT, SERVER_PROMPT_VERSION } from '../../_lib/prompts.js';
+import { getServerEnv } from '../../_lib/supabase.js';
+import { ReviewRequestSchema } from '../../_lib/validation.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   if (req.method !== 'POST') {
@@ -56,6 +57,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       model: env.geminiModel,
       systemInstruction: REVIEW_SYSTEM_PROMPT,
       userPrompt,
+      thinkingLevel: ThinkingLevel.MEDIUM,
+      timeoutMs: 25_000,
     });
     sendJson(res, 200, out);
   } catch (err) {

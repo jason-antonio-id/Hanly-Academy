@@ -71,13 +71,16 @@ export const QuizReviewHero: React.FC<QuizReviewHeroProps> = ({
   }
 
   const isPassed = attempt.percentage >= quiz.passingGrade;
+  const isAllCorrect = attempt.percentage === 100;
 
   return (
     <Card tone="soft" padding="lg" className="space-y-5">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-2 max-w-xl">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Badge tone="primary">Hasil Evaluasi</Badge>
+            <Badge tone={isAllCorrect ? 'success' : 'primary'}>
+              {isAllCorrect ? 'Semua Jawaban Benar' : 'Hasil Evaluasi'}
+            </Badge>
             <span className="text-ink-muted font-medium">
               {quiz.hskLevel} · {quiz.title}
             </span>
@@ -91,16 +94,24 @@ export const QuizReviewHero: React.FC<QuizReviewHeroProps> = ({
           </div>
 
           <h2 className="text-[20px] sm:text-[22px] font-semibold text-ink">
-            {isPassed ? 'Selamat, Kamu Lulus Evaluasi' : 'Perlu Pendalaman Materi'}
+            {isAllCorrect
+              ? 'Selamat! Semua Jawaban Kamu Benar'
+              : isPassed
+              ? 'Selamat, Kamu Lulus Evaluasi'
+              : 'Perlu Pendalaman Materi'}
           </h2>
 
           <p className="text-sm text-ink-muted leading-relaxed">
-            {attempt.feedback ||
-              (visibility.canSeeReview
-                ? attempt.percentage >= 80
-                  ? 'Penguasaan tata bahasa dan kosakata sudah sangat baik. Pertahankan ketelitian.'
-                  : 'Pelajari pembahasan detail di bawah untuk memperkuat pemahaman.'
-                : 'Skor evaluasi Anda telah tercatat oleh sistem dan pengajar.')}
+            {isAllCorrect
+              ? attempt.feedback
+                ? `Semua jawaban benar (100%). ${attempt.feedback}`
+                : 'Semua jawaban benar (100%). Penguasaan tata bahasa dan kosakata kamu sangat baik.'
+              : attempt.feedback ||
+                (visibility.canSeeReview
+                  ? attempt.percentage >= 80
+                    ? 'Penguasaan tata bahasa dan kosakata sudah sangat baik. Pertahankan ketelitian.'
+                    : 'Pelajari pembahasan detail di bawah untuk memperkuat pemahaman.'
+                  : 'Skor evaluasi Anda telah tercatat oleh sistem dan pengajar.')}
           </p>
 
           {(attempt.manualAdjustment ||
@@ -154,8 +165,12 @@ export const QuizReviewHero: React.FC<QuizReviewHeroProps> = ({
             </p>
             <p className="text-ink-muted flex justify-between sm:block gap-4">
               <span>Status:</span>{' '}
-              <span className={`font-medium capitalize ${isPassed ? 'text-success' : 'text-primary'}`}>
-                {attempt.status}
+              <span className={`font-medium ${isPassed ? 'text-success' : 'text-primary'}`}>
+                {attempt.status === 'dinilai'
+                  ? 'Sudah Dinilai'
+                  : attempt.status === 'dikirim'
+                  ? 'Terkirim'
+                  : attempt.status}
               </span>
             </p>
           </div>

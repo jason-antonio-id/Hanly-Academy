@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireAuthUser } from '../_lib/auth.js';
+import { requireAuthUser } from '../../_lib/auth.js';
 import {
   checkAiKillSwitch,
   createGeminiClient,
@@ -8,11 +8,12 @@ import {
   enforcePrivacyPayload,
   generateJsonWithRetry,
   logAiRunMetadata,
-} from '../_lib/gemini.js';
-import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http.js';
-import { LESSON_SYSTEM_PROMPT, sanitizeFreeText, SERVER_PROMPT_VERSION } from '../_lib/prompts.js';
-import { getServerEnv } from '../_lib/supabase.js';
-import { LessonRequestSchema } from '../_lib/validation.js';
+  ThinkingLevel,
+} from '../../_lib/gemini.js';
+import { getJsonBody, methodNotAllowed, sendJson } from '../../_lib/http.js';
+import { QUESTIONS_SYSTEM_PROMPT, sanitizeFreeText, SERVER_PROMPT_VERSION } from '../../_lib/prompts.js';
+import { getServerEnv } from '../../_lib/supabase.js';
+import { QuestionsRequestSchema } from '../../_lib/validation.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   if (req.method !== 'POST') {
@@ -23,7 +24,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   const user = await requireAuthUser(req, res);
   if (!user) return;
   if (user.role !== 'guru') {
-    sendJson(res, 403, { code: 'unapproved_mode', message: 'Fitur perancangan pelajaran hanya untuk pengajar.' });
+    sendJson(res, 403, { code: 'unapproved_mode', message: 'Pembuatan draf soal AI hanya untuk pengajar.' });
     return;
   }
 
@@ -32,11 +33,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   const body = getJsonBody(req);
   if (!enforcePrivacyPayload(body, res)) return;
 
-  const parsed = LessonRequestSchema.safeParse(body);
+  const parsed = QuestionsRequestSchema.safeParse(body);
   if (!parsed.success) {
     sendJson(res, 400, {
       code: 'invalid_input',
-      message: parsed.error.issues[0]?.message || 'Input rancangan pelajaran tidak valid.',
+      message: parsed.error.issues[0]?.message || 'Parameter pembuatan soal tidak valid.',
     });
     return;
   }
@@ -46,36 +47,40 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   const env = getServerEnv();
   const startedAt = Date.now();
   const data = parsed.data;
-  const userPrompt = data.refine
-    ? JSON.stringify({ promptVersion: SERVER_PROMPT_VERSION, refine: data.refine, hskLevel: data.hskLevel, topic: data.topic })
-    : JSON.stringify({
-        promptVersion: SERVER_PROMPT_VERSION,
-        topic: data.topic,
-        hskLevel: data.hskLevel,
-        educationLevel: data.educationLevel || 'mahasiswa',
-        durationMinutes: data.durationMinutes || 60,
-        teachingStyle: data.teachingStyle || 'Komunikatif',
-        focusSkills: data.focusSkills || ['Kosakata', 'Membaca'],
-        language: data.language || 'Indonesia',
-        sourceNotes: sanitizeFreeText(data.sourceNotes),
-      });
+  const userPrompt = JSON.stringify({
+    promptVersion: SERVER_PROMPT_VERSION,
+    topic: data.topic,
+    hskLevel: data.hskLevel,
+    educationLevel: data.educationLevel || 'mahasiswa',
+    count: data.count,
+    sections: data.sections,
+    allowedKinds: data.allowedKinds,
+    difficultyMix: data.difficultyMix,
+    includePinyin: data.includePinyin ?? true,
+    includeExplanation: data.includeExplanation ?? true,
+    language: data.language || 'Indonesia',
+    sourceMaterialText: sanitizeFreeText(data.sourceMaterialText),
+    avoidDuplicateStems: (data.existingStems || []).slice(0, 20),
+  });
 
   try {
     const ai = createGeminiClient(env.geminiApiKey);
     const out = await generateJsonWithRetry({
       ai,
       model: env.geminiModel,
-      systemInstruction: LESSON_SYSTEM_PROMPT,
+      systemInstruction: QUESTIONS_SYSTEM_PROMPT,
       userPrompt,
+      thinkingLevel: ThinkingLevel.MEDIUM,
+      timeoutMs: 25_000,
     });
     const hash = crypto.createHash('sha256').update(JSON.stringify(out)).digest('hex').slice(0, 16);
     await logAiRunMetadata({
       userId: user.id,
-      feature: data.refine ? 'lesson_refine' : 'lesson_generate',
+      feature: 'question_generate',
       scope: 'guru',
       model: env.geminiModel,
       promptVersion: SERVER_PROMPT_VERSION,
-      inputSummary: `${data.hskLevel}: ${data.topic}`,
+      inputSummary: `${data.count} soal ${data.hskLevel}: ${data.topic}`,
       outputHash: hash,
       status: 'success',
       durationMs: Date.now() - startedAt,
@@ -85,11 +90,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     const isTimeout = err instanceof Error && err.message === 'AI_TIMEOUT';
     await logAiRunMetadata({
       userId: user.id,
-      feature: data.refine ? 'lesson_refine' : 'lesson_generate',
+      feature: 'question_generate',
       scope: 'guru',
       model: env.geminiModel,
       promptVersion: SERVER_PROMPT_VERSION,
-      inputSummary: `${data.hskLevel}: ${data.topic}`,
+      inputSummary: `${data.count} soal ${data.hskLevel}: ${data.topic}`,
       outputHash: 'error',
       status: 'error',
       errorCode: isTimeout ? 'timeout' : 'model_error',
@@ -97,7 +102,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     });
     sendJson(res, isTimeout ? 504 : 502, {
       code: isTimeout ? 'timeout' : 'model_error',
-      message: isTimeout ? 'Waktu tunggu layanan Gemini habis.' : 'Gagal menyusun draf pelajaran dari Gemini.',
+      message: isTimeout ? 'Waktu tunggu Gemini habis.' : 'Gagal membuat draf soal dari Gemini.',
     });
   }
 }

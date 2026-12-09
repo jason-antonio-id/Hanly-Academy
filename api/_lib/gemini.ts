@@ -2,6 +2,7 @@ import {
   GoogleGenAI,
   HarmBlockThreshold,
   HarmCategory,
+  ThinkingLevel,
   type SafetySetting,
 } from '@google/genai';
 import type { VercelResponse } from '@vercel/node';
@@ -10,6 +11,8 @@ import { sendJson } from './http.js';
 import { consumeRateLimit } from './rateLimit.js';
 import { getServerEnv, getServiceClient } from './supabase.js';
 import { findForbiddenPrivacyKey } from './validation.js';
+
+export { ThinkingLevel };
 
 export const XIAO_BAO_SAFETY_SETTINGS: SafetySetting[] = [
   {
@@ -73,6 +76,8 @@ export async function generateJsonWithRetry(params: {
   inlineAudio?: { mimeType: string; data: string };
   inlineImage?: { mimeType: string; data: string };
   safetySettings?: SafetySetting[];
+  thinkingLevel?: ThinkingLevel;
+  timeoutMs?: number;
 }): Promise<unknown> {
   const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [
     { text: params.userPrompt },
@@ -84,7 +89,10 @@ export async function generateJsonWithRetry(params: {
     parts.push({ inlineData: params.inlineImage });
   }
 
-  const runOnce = async () => {
+  const totalTimeoutMs = Math.max(100, params.timeoutMs ?? AI_TIMEOUT_MS);
+  const deadline = Date.now() + totalTimeoutMs;
+
+  const runOnce = async (remainingMs: number) => {
     const work = params.ai.models.generateContent({
       model: params.model,
       contents: [{ role: 'user', parts }],
@@ -92,12 +100,19 @@ export async function generateJsonWithRetry(params: {
         systemInstruction: params.systemInstruction,
         responseMimeType: 'application/json',
         ...(params.safetySettings ? { safetySettings: params.safetySettings } : {}),
+        ...(params.thinkingLevel ? { thinkingConfig: { thinkingLevel: params.thinkingLevel } } : {}),
       },
     });
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('AI_TIMEOUT')), AI_TIMEOUT_MS)
-    );
-    const response = await Promise.race([work, timeoutPromise]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('AI_TIMEOUT')), Math.max(1, remainingMs));
+    });
+    let response;
+    try {
+      response = await Promise.race([work, timeoutPromise]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     const finishReason = String(
       (response as { candidates?: Array<{ finishReason?: string }> }).candidates?.[0]
         ?.finishReason || ''
@@ -119,7 +134,7 @@ export async function generateJsonWithRetry(params: {
   };
 
   try {
-    return await runOnce();
+    return await runOnce(totalTimeoutMs);
   } catch (err) {
     if (
       err instanceof Error &&
@@ -127,7 +142,11 @@ export async function generateJsonWithRetry(params: {
     ) {
       throw err;
     }
-    return await runOnce();
+    const remaining = deadline - Date.now();
+    if (remaining <= 1000) {
+      throw err instanceof Error ? err : new Error('AI_TIMEOUT');
+    }
+    return await runOnce(remaining);
   }
 }
 

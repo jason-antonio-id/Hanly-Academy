@@ -18,6 +18,7 @@ export type AiErrorCode =
   | 'rate_limited'
   | 'quota_exceeded'
   | 'invalid_input'
+  | 'safety_blocked'
   | 'model_error'
   | 'timeout'
   | 'offline'
@@ -27,18 +28,97 @@ export class AiGatewayError extends Error {
   readonly code: AiErrorCode;
   readonly retryAfterSec?: number;
   readonly recoverable: boolean;
+  readonly httpStatus?: number;
 
   constructor(
     code: AiErrorCode,
     message: string,
-    options?: { retryAfterSec?: number; recoverable?: boolean }
+    options?: { retryAfterSec?: number; recoverable?: boolean; httpStatus?: number }
   ) {
     super(message);
     this.name = 'AiGatewayError';
     this.code = code;
     this.retryAfterSec = options?.retryAfterSec;
+    this.httpStatus = options?.httpStatus;
     this.recoverable = options?.recoverable ?? (code === 'timeout' || code === 'offline' || code === 'model_error');
   }
+}
+
+export function mapAiHttpError(
+  status: number,
+  bodyErr?: { code?: string; message?: string; error?: string; retryAfterSec?: number }
+): AiGatewayError {
+  const serverMsg = (bodyErr?.message || bodyErr?.error || '').trim();
+  const rawCode = bodyErr?.code;
+
+  if (status === 401) {
+    return new AiGatewayError(
+      'unapproved_mode',
+      serverMsg || 'Sesi login Anda berakhir atau tidak valid. Silakan masuk ulang.',
+      { recoverable: false, httpStatus: 401 }
+    );
+  }
+  if (status === 403) {
+    return new AiGatewayError(
+      'unapproved_mode',
+      serverMsg || 'Fitur AI belum diaktifkan untuk kelas ini atau Anda bukan anggota aktif kelas.',
+      { recoverable: false, httpStatus: 403 }
+    );
+  }
+  if (status === 413) {
+    return new AiGatewayError(
+      'invalid_input',
+      serverMsg || 'Ukuran foto atau data terlalu besar untuk dikirim ke server (maksimum 2 MB).',
+      { recoverable: false, httpStatus: 413 }
+    );
+  }
+  if (rawCode === 'safety_blocked') {
+    return new AiGatewayError(
+      'safety_blocked',
+      serverMsg || 'Konten tidak dapat diproses oleh filter keamanan AI.',
+      { recoverable: false, httpStatus: status || 400 }
+    );
+  }
+  if (status === 400 || rawCode === 'invalid_input') {
+    return new AiGatewayError(
+      'invalid_input',
+      serverMsg || 'Data permintaan AI tidak valid.',
+      { recoverable: false, httpStatus: status || 400 }
+    );
+  }
+  if (status === 429 || rawCode === 'rate_limited' || rawCode === 'quota_exceeded') {
+    return new AiGatewayError(
+      rawCode === 'quota_exceeded' ? 'quota_exceeded' : 'rate_limited',
+      serverMsg || 'Permintaan AI terlalu cepat atau kuota harian telah tercapai.',
+      { retryAfterSec: bodyErr?.retryAfterSec, recoverable: rawCode !== 'quota_exceeded', httpStatus: 429 }
+    );
+  }
+  if (status === 503) {
+    return new AiGatewayError(
+      'unapproved_mode',
+      serverMsg || 'Layanan AI di server belum aktif atau konfigurasi kunci AI server belum tersedia.',
+      { recoverable: false, httpStatus: 503 }
+    );
+  }
+  if (status === 504 || rawCode === 'timeout') {
+    return new AiGatewayError(
+      'timeout',
+      serverMsg || 'Waktu tunggu server AI habis. Coba lagi sebentar.',
+      { recoverable: true, httpStatus: 504 }
+    );
+  }
+  if (status >= 500) {
+    return new AiGatewayError(
+      'model_error',
+      serverMsg || 'Layanan AI sedang mengalami gangguan. Silakan coba lagi sebentar.',
+      { recoverable: true, httpStatus: status }
+    );
+  }
+  return new AiGatewayError(
+    (rawCode as AiErrorCode) || 'model_error',
+    serverMsg || `Server AI mengembalikan status ${status}.`,
+    { retryAfterSec: bodyErr?.retryAfterSec, recoverable: false, httpStatus: status }
+  );
 }
 
 export interface AiLessonInput {

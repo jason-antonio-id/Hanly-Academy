@@ -11,7 +11,12 @@ export interface ServerHealthProbeResult {
   configured: boolean;
   ok: boolean;
   aiEnabled: boolean;
+  geminiKeyConfigured?: boolean;
+  supabaseUrlConfigured?: boolean;
+  serviceRoleKeyConfigured?: boolean;
+  demoMode?: boolean;
   model?: string;
+  modelLite?: string;
   latencyMs?: number;
   error?: string;
 }
@@ -37,24 +42,13 @@ export function isProdDirectGuardBlocked(): boolean {
 }
 
 export async function probeAiServerHealth(force = false): Promise<ServerHealthProbeResult> {
-  if (isAiDemoMode()) {
-    serverHealthyCache = true;
-    serverHealthAiEnabled = true;
-    serverHealthModel = `${DEFAULT_AI_MODEL} (simulasi)`;
-    return {
-      configured: true,
-      ok: true,
-      aiEnabled: true,
-      model: serverHealthModel,
-      latencyMs: 0,
-    };
-  }
   if (!force && serverHealthProbing) {
     return serverHealthProbing;
   }
 
   const run = (async (): Promise<ServerHealthProbeResult> => {
     const started = Date.now();
+    const demoFlag = isAiDemoMode();
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 5000);
@@ -62,16 +56,41 @@ export async function probeAiServerHealth(force = false): Promise<ServerHealthPr
       clearTimeout(timer);
       const latencyMs = Date.now() - started;
       if (!res.ok) {
-        serverHealthyCache = false;
-        return { configured: true, ok: false, aiEnabled: false, latencyMs, error: `HTTP ${res.status}` };
+        serverHealthyCache = demoFlag;
+        return {
+          configured: true,
+          ok: demoFlag,
+          aiEnabled: demoFlag,
+          demoMode: demoFlag,
+          model: demoFlag ? `${DEFAULT_AI_MODEL} (simulasi)` : undefined,
+          latencyMs,
+          error: `HTTP ${res.status}`,
+        };
       }
       const ctype = res.headers?.get?.('content-type') || '';
       if (ctype.includes('text/html')) {
-        serverHealthyCache = false;
-        return { configured: true, ok: false, aiEnabled: false, latencyMs, error: 'HTML fallback returned instead of JSON' };
+        serverHealthyCache = demoFlag;
+        return {
+          configured: true,
+          ok: demoFlag,
+          aiEnabled: demoFlag,
+          demoMode: demoFlag,
+          model: demoFlag ? `${DEFAULT_AI_MODEL} (simulasi)` : undefined,
+          latencyMs,
+          error: 'HTML fallback returned instead of JSON',
+        };
       }
-      const data = (await res.json()) as { ok?: boolean; aiEnabled?: boolean; model?: string };
-      const ok = Boolean(data?.ok);
+      const data = (await res.json()) as {
+        ok?: boolean;
+        aiEnabled?: boolean;
+        geminiKeyConfigured?: boolean;
+        supabaseUrlConfigured?: boolean;
+        serviceRoleKeyConfigured?: boolean;
+        demoMode?: boolean;
+        model?: string;
+        modelLite?: string;
+      };
+      const ok = demoFlag || Boolean(data?.ok);
       serverHealthyCache = ok;
       serverHealthAiEnabled = Boolean(data?.aiEnabled);
       serverHealthModel = data?.model || null;
@@ -79,15 +98,22 @@ export async function probeAiServerHealth(force = false): Promise<ServerHealthPr
         configured: true,
         ok,
         aiEnabled: Boolean(data?.aiEnabled),
-        model: data?.model,
+        geminiKeyConfigured: Boolean(data?.geminiKeyConfigured),
+        supabaseUrlConfigured: Boolean(data?.supabaseUrlConfigured),
+        serviceRoleKeyConfigured: Boolean(data?.serviceRoleKeyConfigured),
+        demoMode: demoFlag || Boolean(data?.demoMode),
+        model: data?.model || (demoFlag ? `${DEFAULT_AI_MODEL} (simulasi)` : undefined),
+        modelLite: data?.modelLite,
         latencyMs,
       };
     } catch (err) {
-      serverHealthyCache = false;
+      serverHealthyCache = demoFlag;
       return {
         configured: true,
-        ok: false,
-        aiEnabled: false,
+        ok: demoFlag,
+        aiEnabled: demoFlag,
+        demoMode: demoFlag,
+        model: demoFlag ? `${DEFAULT_AI_MODEL} (simulasi)` : undefined,
         latencyMs: Date.now() - started,
         error: err instanceof Error ? err.message : 'Gagal menghubungi /api/health',
       };

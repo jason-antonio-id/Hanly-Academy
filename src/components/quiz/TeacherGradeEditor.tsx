@@ -160,7 +160,7 @@ export const TeacherGradeEditor: React.FC<TeacherGradeEditorProps> = ({
               icon="save"
               onClick={() => onSubmit(false)}
             >
-              Simpan Nilai
+              {canRelease ? 'Simpan Nilai (Draf)' : 'Simpan Nilai'}
             </Button>
             {canRelease && (
               <Button icon="send" onClick={() => onSubmit(true)}>
@@ -178,7 +178,7 @@ export const TeacherGradeEditor: React.FC<TeacherGradeEditorProps> = ({
           className="flex-1"
           onClick={() => onSubmit(false)}
         >
-          Simpan Nilai
+          {canRelease ? 'Simpan Nilai (Draf)' : 'Simpan Nilai'}
         </Button>
         {canRelease && (
           <Button icon="send" className="flex-1" onClick={() => onSubmit(true)}>

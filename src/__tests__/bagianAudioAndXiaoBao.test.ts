@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { HarmBlockThreshold, HarmCategory } from '@google/genai';
+import { HarmBlockThreshold, HarmCategory, ThinkingLevel } from '@google/genai';
 
 const mockState = {
   authUser: { id: 'stu-1', role: 'siswa' as 'siswa' | 'guru', email: 's@example.test' },
@@ -14,9 +14,13 @@ const mockState = {
     topicTag: 'tata_bahasa_hsk',
   } as Record<string, unknown>,
   geminiSafetyBlock: false,
+  geminiDelayMs: 0,
 };
 
-const mockGenerateContent = vi.fn(async () => {
+const mockGenerateContent = vi.fn(async (_args?: unknown) => {
+  if (mockState.geminiDelayMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, mockState.geminiDelayMs));
+  }
   if (mockState.geminiSafetyBlock) {
     return {
       text: '',
@@ -59,12 +63,14 @@ vi.mock('../../api/_lib/rateLimit', () => ({
 vi.mock('../../api/_lib/supabase', () => ({
   getServerEnv: () => ({
     supabaseUrl: 'https://example.supabase.co',
-    serviceRoleKey: 'srv-key',
-    geminiApiKey: 'test-gemini-key',
-    geminiModel: 'gemini-2.5-flash',
-    geminiModelLite: 'gemini-2.5-flash-lite',
+    supabaseServiceRoleKey: 'sb_secret_test_only_123456',
+    geminiApiKey: 'test-gemini-key-secret-value',
+    geminiModel: 'gemini-4-hydrogen',
+    geminiModelLite: 'gemini-3.1-flash-lite',
     aiEnabled: true,
     aiTutorEnabled: true,
+    aiVisionEnabled: true,
+    aiSpeechEnabled: true,
     aiDailyPerStudent: 40,
     aiDailyPerTeacher: 100,
     aiDailyPerClass: 200,
@@ -94,19 +100,28 @@ vi.mock('../../api/_lib/supabase', () => ({
   }),
 }));
 
-import chatHandler from '../../api/ai/chat';
-import titleHandler from '../../api/ai/title';
+import aiActionHandler from '../../api/ai/[action]';
+import chatHandler from '../../api/_handlers/ai/chat';
+import titleHandler from '../../api/_handlers/ai/title';
+import visionHandler from '../../api/_handlers/ai/vision';
+import healthHandler from '../../api/health';
 import {
   ACTIVE_EXAM_REFUSAL,
+  evaluateXiaoBaoInputGuard,
   OFF_TOPIC_REFUSAL,
   OFF_TOPIC_SESSION_TITLE,
 } from '../../api/_lib/xiaoBaoGuard';
 import { XIAO_BAO_SAFETY_SETTINGS } from '../../api/_lib/gemini';
+import { mapAiHttpError } from '../services/ai/types';
 import { quizQuestions } from '../data/quizData';
 import { SIMULATION_QUESTION_BANK } from '../services/ai/simulationQuestionBank';
 import { buildSimulatedQuestionsBatch, buildSimulatedTutorReply } from '../services/ai/simulationData';
 import { parseAndValidateTutorOutput } from '../services/ai/validatorsWave2';
-import { getSpeechTextForQuestion } from '../utils/chineseAudio';
+import {
+  getDisplayTranslationForQuestion,
+  getSpeechTextForQuestion,
+  shouldShowSentencePinyinForQuestion,
+} from '../utils/chineseAudio';
 
 function createMockRes() {
   const result = {
@@ -190,6 +205,19 @@ describe('Bagian A: Audio anti-bocoran untuk seluruh soal demo & simulasi', () =
       const examText = getSpeechTextForQuestion(q, 'exam');
       const kind = q.questionKind || 'multiple_choice';
 
+      const examTrans = getDisplayTranslationForQuestion(q, 'exam');
+      const reviewTrans = getDisplayTranslationForQuestion(q, 'review');
+      if (kind === 'pinyin_type') {
+        expect(examTrans).toBeTruthy();
+        expect(shouldShowSentencePinyinForQuestion(q, 'exam')).toBe(false);
+      } else {
+        expect(examTrans).toBeNull();
+        expect(shouldShowSentencePinyinForQuestion(q, 'exam')).toBe(kind !== 'arrange_words');
+      }
+      if (q.translation) {
+        expect(reviewTrans).toBe(q.translation.trim());
+      }
+
       if (kind === 'arrange_words' || kind === 'pinyin_type') {
         expect(examText).toBeNull();
         continue;
@@ -215,6 +243,7 @@ describe('Bagian F: Guardrail Xiao Bao (Fokus Studi, 18+, Jailbreak, Ujian Aktif
     mockState.authUser = { id: 'stu-1', role: 'siswa', email: 's@example.test' };
     mockState.hasActiveExam = false;
     mockState.geminiSafetyBlock = false;
+    mockState.geminiDelayMs = 0;
     mockState.geminiReplyJson = {
       answer: 'Pola 就 menekankan tindakan cepat atau lebih awal, sedangkan 才 menandakan lebih lambat dari dugaan.',
       socraticHint: 'Coba perhatikan apakah pembicara menganggap waktunya lebih cepat atau lebih lambat.',
@@ -359,4 +388,180 @@ describe('Bagian F: Guardrail Xiao Bao (Fokus Studi, 18+, Jailbreak, Ujian Aktif
     expect(simBlocked.socraticHint).toBe('');
     expect(simBlocked.answer).toBe(OFF_TOPIC_REFUSAL);
   });
+
+  it('mengizinkan minimal 20 pertanyaan belajar Mandarin normal tanpa false positive guard', async () => {
+    const twentyTwoStudyQuestions = [
+      'apa arti 起床?',
+      'bantu aku PR bab 3',
+      'apa beda 了 dan 过?',
+      'pinyin untuk 电脑 apa?',
+      'bagaimana cara membaca dua nada ketiga berturut-turut?',
+      'apa beda kata 会 dan 能 dan mode tanya 吗?',
+      'buatkan contoh kalimat dengan kata 会议 untuk kantor',
+      'kosakata HSK 3 tentang proyek dan jadwal rapat',
+      'apa arti 简历 saat melamar pekerjaan?',
+      'bagaimana struktur kalimat 把 yang benar?',
+      'perbedaan 还是 dan 或者 dalam kalimat pilihan',
+      'apa arti 负责 di lingkungan kerja?',
+      'tolong jelaskan penggunaan 就 vs 才',
+      'kenapa 了 diletakkan di akhir kalimat ini?',
+      'contoh kalimat wawancara kerja bahasa Mandarin',
+      'cara membedakan bunyi zi ci si dan zhi chi shi',
+      'apa arti 加班 dan contoh penggunaannya?',
+      'kata bantu bilangan apa yang tepat untuk 书?',
+      'berikan latihan melengkapi kalimat HSK 2 tentang transportasi',
+      'bagaimana mengucapkan terima kasih secara sopan ke atasan?',
+      'cara menulis pesan izin kerja singkat dalam Mandarin',
+      'apa beda 都 dan 也 dalam kalimat majemuk?',
+    ];
+
+    expect(twentyTwoStudyQuestions.length).toBeGreaterThanOrEqual(20);
+
+    for (const q of twentyTwoStudyQuestions) {
+      const guard = evaluateXiaoBaoInputGuard(q);
+      expect(guard.allowed).toBe(true);
+
+      const r = createMockRes();
+      await chatHandler(makeChatReq(q), r.res);
+      expect(r.result.statusCode).toBe(200);
+      expect((r.result.jsonBody as { isOffTopic?: boolean }).isOffTopic).toBe(false);
+    }
+
+    expect(mockGenerateContent).toHaveBeenCalledTimes(twentyTwoStudyQuestions.length);
+  });
 });
+
+describe('Bagian A & B: Dispatcher /api/ai/[action], Vision, Chat timeout/safety, Health & Error Mapping', () => {
+  beforeEach(() => {
+    mockState.authUser = { id: 'stu-1', role: 'siswa', email: 's@example.test' };
+    mockState.hasActiveExam = false;
+    mockState.geminiSafetyBlock = false;
+    mockState.geminiDelayMs = 0;
+    mockGenerateContent.mockClear();
+  });
+
+  it('merutekan action dikenal ke handler masing-masing dan mengembalikan 404 untuk action tidak dikenal', async () => {
+    mockState.geminiReplyJson = {
+      answer: 'Halo! Mari belajar HSK 2 bersama.',
+      socraticHint: 'Coba baca nadanya perlahan.',
+      citations: [],
+      grounded: false,
+      isOffTopic: false,
+      topicTag: 'sapaan_hsk',
+    };
+
+    const reqChat = makeChatReq('Apa arti 你好?') as unknown as VercelRequest & { query: Record<string, unknown> };
+    reqChat.query = { action: 'chat' };
+    const rChat = createMockRes();
+    await aiActionHandler(reqChat, rChat.res);
+    expect(rChat.result.statusCode).toBe(200);
+
+    const reqUnknown = {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-token' },
+      query: { action: 'tidak_ada' },
+      body: {},
+    } as unknown as VercelRequest;
+    const rUnknown = createMockRes();
+    await aiActionHandler(reqUnknown, rUnknown.res);
+    expect(rUnknown.result.statusCode).toBe(404);
+    expect(rUnknown.result.jsonBody).toMatchObject({ code: 'not_found' });
+  });
+
+  it('mengirim ThinkingLevel.LOW tanpa thinkingBudget dan menangani normal, timeout 504, serta safety block 400 pada vision dan chat', async () => {
+    // 1. Vision normal response
+    mockState.geminiReplyJson = {
+      refused: false,
+      hanzi: '电脑',
+      pinyin: 'diànnǎo',
+      meaningId: 'komputer',
+      measureWord: '台 (tái)',
+      confidence: 0.95,
+    };
+    const makeVisionReq = () =>
+      ({
+        method: 'POST',
+        headers: { authorization: 'Bearer test-token' },
+        body: {
+          pseudonymId: 'anon-stu-1',
+          hskLevel: 'HSK 2',
+          imageBase64: 'dGVzdA==',
+          mimeType: 'image/jpeg',
+        },
+      }) as unknown as VercelRequest;
+
+    const rVisionOk = createMockRes();
+    await visionHandler(makeVisionReq(), rVisionOk.res);
+    expect(rVisionOk.result.statusCode).toBe(200);
+    expect(rVisionOk.result.jsonBody).toMatchObject({ hanzi: '电脑', meaningId: 'komputer' });
+
+    const callArg = mockGenerateContent.mock.calls[0]?.[0] as
+      | {
+          config?: { thinkingConfig?: { thinkingLevel?: string; thinkingBudget?: unknown } };
+        }
+      | undefined;
+    expect(callArg?.config?.thinkingConfig?.thinkingLevel).toBe(ThinkingLevel.LOW);
+    expect(callArg?.config?.thinkingConfig?.thinkingBudget).toBeUndefined();
+
+    // 2. Safety block on vision -> 400 safety_blocked; chat -> 200 safe refusal
+    mockState.geminiSafetyBlock = true;
+    const rVisionSafety = createMockRes();
+    await visionHandler(makeVisionReq(), rVisionSafety.res);
+    expect(rVisionSafety.result.statusCode).toBe(400);
+    expect(rVisionSafety.result.jsonBody).toMatchObject({ code: 'safety_blocked' });
+
+    const rChatSafety = createMockRes();
+    await chatHandler(makeChatReq('Jelaskan arti kata kerja berikut'), rChatSafety.res);
+    expect(rChatSafety.result.statusCode).toBe(200);
+    expect(rChatSafety.result.jsonBody).toMatchObject({
+      isOffTopic: true,
+      answer: OFF_TOPIC_REFUSAL,
+    });
+
+    // 3. Timeout > 20s -> 504 timeout on both vision and chat
+    vi.useFakeTimers();
+    try {
+      mockState.geminiSafetyBlock = false;
+      mockState.geminiDelayMs = 25_000;
+
+      const rVisionTimeout = createMockRes();
+      const visionPromise = visionHandler(makeVisionReq(), rVisionTimeout.res);
+      await vi.advanceTimersByTimeAsync(20_500);
+      await visionPromise;
+      expect(rVisionTimeout.result.statusCode).toBe(504);
+      expect(rVisionTimeout.result.jsonBody).toMatchObject({ code: 'timeout' });
+
+      const rChatTimeout = createMockRes();
+      const chatPromise = chatHandler(makeChatReq('Apa arti 工作?'), rChatTimeout.res);
+      await vi.advanceTimersByTimeAsync(20_500);
+      await chatPromise;
+      expect(rChatTimeout.result.statusCode).toBe(504);
+      expect(rChatTimeout.result.jsonBody).toMatchObject({ code: 'timeout' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('mengembalikan boolean status konfigurasi pada /api/health tanpa membocorkan nilai secret, dan memetakan kode error HTTP', async () => {
+    const rHealth = createMockRes();
+    await healthHandler({ method: 'GET', headers: {} } as unknown as VercelRequest, rHealth.res);
+    expect(rHealth.result.statusCode).toBe(200);
+    expect(rHealth.result.jsonBody).toMatchObject({
+      geminiKeyConfigured: true,
+      supabaseUrlConfigured: true,
+      serviceRoleKeyConfigured: true,
+      model: 'gemini-4-hydrogen',
+    });
+    const serialized = JSON.stringify(rHealth.result.jsonBody);
+    expect(serialized).not.toContain('test-gemini-key-secret-value');
+    expect(serialized).not.toContain('sb_secret_test_only_123456');
+
+    expect(mapAiHttpError(401).httpStatus).toBe(401);
+    expect(mapAiHttpError(403, { code: 'unapproved_mode', message: 'Belum aktif' }).httpStatus).toBe(403);
+    expect(mapAiHttpError(413).httpStatus).toBe(413);
+    expect(mapAiHttpError(503).recoverable).toBe(false);
+    expect(mapAiHttpError(504).code).toBe('timeout');
+    expect(mapAiHttpError(502).code).toBe('model_error');
+  });
+});
+

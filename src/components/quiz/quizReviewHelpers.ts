@@ -30,6 +30,12 @@ export function isQuestionKeyReady(
   if (!q) return false;
   if (revealedKeys?.some((k) => k.index === qIdx)) return true;
   const kind = q.questionKind || 'multiple_choice';
+  if (kind === 'arrange_words') {
+    return (Array.isArray(q.arrangedWords) && q.arrangedWords.length > 0) || q.correctIndex !== -1;
+  }
+  if (kind === 'pinyin_type') {
+    return (Array.isArray(q.acceptedPinyin) && q.acceptedPinyin.length > 0) || q.correctIndex !== -1;
+  }
   if (kind === 'multiple_choice' || kind === 'listening') {
     return typeof q.correctIndex === 'number' && q.correctIndex >= 0;
   }

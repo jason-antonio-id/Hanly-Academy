@@ -1,11 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { z } from 'zod';
-import { requireAuthUser } from '../_lib/auth.js';
-import { checkAiKillSwitch, enforcePrivacyPayload } from '../_lib/gemini.js';
-import { getJsonBody, methodNotAllowed, sendJson } from '../_lib/http.js';
-import { consumeRateLimit } from '../_lib/rateLimit.js';
-import { getServerEnv } from '../_lib/supabase.js';
+import { requireAuthUser } from '../../_lib/auth.js';
+import { checkAiKillSwitch, enforcePrivacyPayload } from '../../_lib/gemini.js';
+import { getJsonBody, methodNotAllowed, sendJson } from '../../_lib/http.js';
+import { consumeRateLimit } from '../../_lib/rateLimit.js';
+import { getServerEnv } from '../../_lib/supabase.js';
 
 const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
 const TTS_TIMEOUT_MS = 18_000;
@@ -120,6 +120,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     return;
   }
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const ttsAi = getTtsClient(env.geminiApiKey);
 
@@ -150,9 +151,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       },
     });
 
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('TTS_TIMEOUT')), TTS_TIMEOUT_MS)
-    );
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('TTS_TIMEOUT')), TTS_TIMEOUT_MS);
+    });
 
     const response = await Promise.race([work, timeoutPromise]);
     const inlineAudio = response.candidates?.[0]?.content?.parts?.find(
@@ -189,5 +190,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       code: isTimeout ? 'timeout' : 'model_error',
       message: isTimeout ? 'Waktu tunggu pembuatan audio Mandarin habis.' : 'Gagal menghasilkan audio Mandarin.',
     });
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }

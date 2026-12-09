@@ -207,7 +207,12 @@ export const GuruPenilaianScreen: React.FC = () => {
                               </p>
                               <div className="mt-1">
                                 <Badge tone={isPass ? 'success' : 'primary'}>
-                                  {att.percentage}% · {att.status === 'dinilai' ? 'Dinilai' : 'Review'}
+                                  {att.percentage}% ·{' '}
+                                  {att.status === 'dinilai'
+                                    ? quiz?.showAnswersAfter === 'after-grading' && !att.releasedAt
+                                      ? 'Draf Dinilai'
+                                      : 'Dinilai'
+                                    : 'Review'}
                                 </Badge>
                               </div>
                             </div>

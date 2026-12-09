@@ -9,11 +9,12 @@
     "build": "vite build",
     "preview": "NODE_ENV=production node server.ts",
     "clean": "rm -rf dist",
-    "lint": "tsc --noEmit && npm run check:demo",
+    "lint": "tsc --noEmit && npm run check:demo && node scripts/check-functions.mjs",
     "test": "vitest run",
     "check:dates": "node scripts/check-dates.mjs",
     "check:tokens": "node scripts/check-tokens.mjs",
     "check:demo": "node scripts/check-demo.mjs",
+    "check:functions": "node scripts/check-functions.mjs",
     "check:secrets": "node scripts/check-secrets.mjs",
     "db:types": "supabase gen types typescript --local > src/lib/supabase/database.types.ts"
   },

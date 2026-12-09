@@ -4,6 +4,9 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
+    "api/ai/[action].ts": {
+      "maxDuration": 30
+    },
     "api/ai/*.ts": {
       "maxDuration": 30
     },
