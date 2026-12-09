@@ -12,6 +12,7 @@ import {
 import { clearConflictNotice, useOfflineSyncStats } from '../lib/sync/outboxIdb';
 import { flushSyncOutbox, pullSyncDelta } from '../lib/sync/status';
 import { flushOfflineAiQueue, listOfflineAiQueue } from '../lib/sync/offlineAiQueue';
+import { isDynamicImportError, triggerChunkReloadOnce } from '../lib/lazyWithRetry';
 
 export const LoadingScreen: React.FC<{ message?: string }> = ({
   message = 'Memuat ruang belajar Hanly Academy...',
@@ -234,12 +235,13 @@ export const ErrorScreen: React.FC<{
 }> = ({ error, onReset }) => {
   const [showDetails, setShowDetails] = useState(false);
   const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-  const isChunkError =
-    error?.message?.toLowerCase().includes('dynamically imported module') ||
-    error?.message?.toLowerCase().includes('loading chunk') ||
-    error?.name === 'ChunkLoadError';
+  const isChunkError = isDynamicImportError(error);
 
   const handleRetry = () => {
+    if (isChunkError) {
+      window.location.reload();
+      return;
+    }
     if (onReset) {
       onReset();
       return;
@@ -335,6 +337,9 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBo
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Hanly App ErrorBoundary:', error, info);
+    if (isDynamicImportError(error)) {
+      triggerChunkReloadOnce();
+    }
   }
 
   render() {

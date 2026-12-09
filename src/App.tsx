@@ -17,132 +17,133 @@ import { SyncDebugPanel } from './components/dev/SyncDebugPanel';
 import { AiDebugOverlay } from './components/ai/AiDebugOverlay';
 import { PwaUpdatePrompt } from './components/PwaUpdatePrompt';
 import { flushWaitlistOutbox } from './lib/waitlistOutbox';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 
 // Lazy-loaded Public Screens
-const HomeScreen = React.lazy(() => import('./screens/HomeScreen').then((m) => ({ default: m.HomeScreen })));
-const LoginScreen = React.lazy(() => import('./screens/LoginScreen').then((m) => ({ default: m.LoginScreen })));
-const SignupScreen = React.lazy(() => import('./screens/SignupScreen').then((m) => ({ default: m.SignupScreen })));
-const AuthCallbackScreen = React.lazy(() => import('./screens/AuthCallbackScreen').then((m) => ({ default: m.AuthCallbackScreen })));
-const AuthResetScreen = React.lazy(() => import('./screens/AuthResetScreen').then((m) => ({ default: m.AuthResetScreen })));
-const DaftarPengajarScreen = React.lazy(() => import('./screens/DaftarPengajarScreen').then((m) => ({ default: m.DaftarPengajarScreen })));
-const VerifikasiSertifikatScreen = React.lazy(() =>
+const HomeScreen = lazyWithRetry(() => import('./screens/HomeScreen').then((m) => ({ default: m.HomeScreen })));
+const LoginScreen = lazyWithRetry(() => import('./screens/LoginScreen').then((m) => ({ default: m.LoginScreen })));
+const SignupScreen = lazyWithRetry(() => import('./screens/SignupScreen').then((m) => ({ default: m.SignupScreen })));
+const AuthCallbackScreen = lazyWithRetry(() => import('./screens/AuthCallbackScreen').then((m) => ({ default: m.AuthCallbackScreen })));
+const AuthResetScreen = lazyWithRetry(() => import('./screens/AuthResetScreen').then((m) => ({ default: m.AuthResetScreen })));
+const DaftarPengajarScreen = lazyWithRetry(() => import('./screens/DaftarPengajarScreen').then((m) => ({ default: m.DaftarPengajarScreen })));
+const VerifikasiSertifikatScreen = lazyWithRetry(() =>
   import('./screens/VerifikasiSertifikatScreen').then((m) => ({ default: m.VerifikasiSertifikatScreen }))
 );
-const BantuanScreen = React.lazy(() => import('./screens/BantuanScreen').then((m) => ({ default: m.BantuanScreen })));
-const DevUiScreen = React.lazy(() => import('./screens/DevUiScreen').then((m) => ({ default: m.DevUiScreen })));
+const BantuanScreen = lazyWithRetry(() => import('./screens/BantuanScreen').then((m) => ({ default: m.BantuanScreen })));
+const DevUiScreen = lazyWithRetry(() => import('./screens/DevUiScreen').then((m) => ({ default: m.DevUiScreen })));
 
 // Lazy-loaded Siswa Screens
-const SiswaDashboardScreen = React.lazy(() =>
+const SiswaDashboardScreen = lazyWithRetry(() =>
   import('./screens/SiswaDashboardScreen').then((m) => ({ default: m.SiswaDashboardScreen }))
 );
-const SiswaKelasScreen = React.lazy(() =>
+const SiswaKelasScreen = lazyWithRetry(() =>
   import('./screens/SiswaKelasScreen').then((m) => ({ default: m.SiswaKelasScreen }))
 );
-const SiswaJadwalScreen = React.lazy(() =>
+const SiswaJadwalScreen = lazyWithRetry(() =>
   import('./screens/SiswaJadwalScreen').then((m) => ({ default: m.SiswaJadwalScreen }))
 );
-const SiswaCatatanScreen = React.lazy(() =>
+const SiswaCatatanScreen = lazyWithRetry(() =>
   import('./screens/SiswaCatatanScreen').then((m) => ({ default: m.SiswaCatatanScreen }))
 );
-const SiswaMateriScreen = React.lazy(() =>
+const SiswaMateriScreen = lazyWithRetry(() =>
   import('./screens/SiswaMateriScreen').then((m) => ({ default: m.SiswaMateriScreen }))
 );
-const SiswaLatihanScreen = React.lazy(() =>
+const SiswaLatihanScreen = lazyWithRetry(() =>
   import('./screens/SiswaLatihanScreen').then((m) => ({ default: m.SiswaLatihanScreen }))
 );
-const SiswaProgresScreen = React.lazy(() =>
+const SiswaProgresScreen = lazyWithRetry(() =>
   import('./screens/SiswaProgresScreen').then((m) => ({ default: m.SiswaProgresScreen }))
 );
-const SiswaFlashcardScreen = React.lazy(() =>
+const SiswaFlashcardScreen = lazyWithRetry(() =>
   import('./screens/SiswaFlashcardScreen').then((m) => ({ default: m.SiswaFlashcardScreen }))
 );
-const SiswaSertifikatScreen = React.lazy(() =>
+const SiswaSertifikatScreen = lazyWithRetry(() =>
   import('./screens/SiswaSertifikatScreen').then((m) => ({ default: m.SiswaSertifikatScreen }))
 );
-const SiswaPengaturanScreen = React.lazy(() =>
+const SiswaPengaturanScreen = lazyWithRetry(() =>
   import('./screens/SiswaPengaturanScreen').then((m) => ({ default: m.SiswaPengaturanScreen }))
 );
-const SiswaUjianScreen = React.lazy(() =>
+const SiswaUjianScreen = lazyWithRetry(() =>
   import('./screens/SiswaUjianScreen').then((m) => ({ default: m.SiswaUjianScreen }))
 );
-const SiswaRuangKelasScreen = React.lazy(() =>
+const SiswaRuangKelasScreen = lazyWithRetry(() =>
   import('./screens/SiswaRuangKelasScreen').then((m) => ({ default: m.SiswaRuangKelasScreen }))
 );
-const SiswaChatScreen = React.lazy(() =>
+const SiswaChatScreen = lazyWithRetry(() =>
   import('./screens/SiswaChatScreen').then((m) => ({ default: m.SiswaChatScreen }))
 );
-const SiswaLiveScreen = React.lazy(() =>
+const SiswaLiveScreen = lazyWithRetry(() =>
   import('./screens/SiswaLiveScreen').then((m) => ({ default: m.SiswaLiveScreen }))
 );
-const SiswaSpeakingCoachScreen = React.lazy(() =>
+const SiswaSpeakingCoachScreen = lazyWithRetry(() =>
   import('./screens/SiswaSpeakingCoachScreen').then((m) => ({ default: m.SiswaSpeakingCoachScreen }))
 );
-const SiswaFotoKataScreen = React.lazy(() =>
+const SiswaFotoKataScreen = lazyWithRetry(() =>
   import('./screens/SiswaFotoKataScreen').then((m) => ({ default: m.SiswaFotoKataScreen }))
 );
-const SiswaTutorScreen = React.lazy(() =>
+const SiswaTutorScreen = lazyWithRetry(() =>
   import('./screens/SiswaTutorScreen').then((m) => ({ default: m.SiswaTutorScreen }))
 );
 
 // Lazy-loaded Guru Screens
-const GuruDashboardScreen = React.lazy(() =>
+const GuruDashboardScreen = lazyWithRetry(() =>
   import('./screens/GuruDashboardScreen').then((m) => ({ default: m.GuruDashboardScreen }))
 );
-const GuruKelasScreen = React.lazy(() =>
+const GuruKelasScreen = lazyWithRetry(() =>
   import('./screens/GuruKelasScreen').then((m) => ({ default: m.GuruKelasScreen }))
 );
-const GuruMateriScreen = React.lazy(() =>
+const GuruMateriScreen = lazyWithRetry(() =>
   import('./screens/GuruMateriScreen').then((m) => ({ default: m.GuruMateriScreen }))
 );
-const GuruFormMateriScreen = React.lazy(() =>
+const GuruFormMateriScreen = lazyWithRetry(() =>
   import('./screens/GuruFormMateriScreen').then((m) => ({ default: m.GuruFormMateriScreen }))
 );
-const GuruFormQuizScreen = React.lazy(() =>
+const GuruFormQuizScreen = lazyWithRetry(() =>
   import('./screens/GuruFormQuizScreen').then((m) => ({ default: m.GuruFormQuizScreen }))
 );
-const GuruLatihanScreen = React.lazy(() =>
+const GuruLatihanScreen = lazyWithRetry(() =>
   import('./screens/GuruLatihanScreen').then((m) => ({ default: m.GuruLatihanScreen }))
 );
-const GuruJadwalScreen = React.lazy(() =>
+const GuruJadwalScreen = lazyWithRetry(() =>
   import('./screens/GuruJadwalScreen').then((m) => ({ default: m.GuruJadwalScreen }))
 );
-const GuruPenilaianScreen = React.lazy(() =>
+const GuruPenilaianScreen = lazyWithRetry(() =>
   import('./screens/GuruPenilaianScreen').then((m) => ({ default: m.GuruPenilaianScreen }))
 );
-const GuruNilaiScreen = React.lazy(() =>
+const GuruNilaiScreen = lazyWithRetry(() =>
   import('./screens/GuruNilaiScreen').then((m) => ({ default: m.GuruNilaiScreen }))
 );
-const GuruCatatanScreen = React.lazy(() =>
+const GuruCatatanScreen = lazyWithRetry(() =>
   import('./screens/GuruCatatanScreen').then((m) => ({ default: m.GuruCatatanScreen }))
 );
-const GuruPengumumanScreen = React.lazy(() =>
+const GuruPengumumanScreen = lazyWithRetry(() =>
   import('./screens/GuruPengumumanScreen').then((m) => ({ default: m.GuruPengumumanScreen }))
 );
-const GuruProfilScreen = React.lazy(() =>
+const GuruProfilScreen = lazyWithRetry(() =>
   import('./screens/GuruProfilScreen').then((m) => ({ default: m.GuruProfilScreen }))
 );
-const GuruPengaturanScreen = React.lazy(() =>
+const GuruPengaturanScreen = lazyWithRetry(() =>
   import('./screens/GuruPengaturanScreen').then((m) => ({ default: m.GuruPengaturanScreen }))
 );
-const GuruRuangKelasScreen = React.lazy(() =>
+const GuruRuangKelasScreen = lazyWithRetry(() =>
   import('./screens/GuruRuangKelasScreen').then((m) => ({ default: m.GuruRuangKelasScreen }))
 );
-const GuruChatScreen = React.lazy(() =>
+const GuruChatScreen = lazyWithRetry(() =>
   import('./screens/GuruChatScreen').then((m) => ({ default: m.GuruChatScreen }))
 );
-const GuruAiScreen = React.lazy(() =>
+const GuruAiScreen = lazyWithRetry(() =>
   import('./screens/GuruAiScreen').then((m) => ({ default: m.GuruAiScreen }))
 );
-const GuruLiveScreen = React.lazy(() =>
+const GuruLiveScreen = lazyWithRetry(() =>
   import('./screens/GuruLiveScreen').then((m) => ({ default: m.GuruLiveScreen }))
 );
-const GuruLivePresenterScreen = React.lazy(() =>
+const GuruLivePresenterScreen = lazyWithRetry(() =>
   import('./screens/GuruLivePresenterScreen').then((m) => ({ default: m.GuruLivePresenterScreen }))
 );
-const GuruAsistenChatScreen = React.lazy(() =>
+const GuruAsistenChatScreen = lazyWithRetry(() =>
   import('./screens/GuruAsistenChatScreen').then((m) => ({ default: m.GuruAsistenChatScreen }))
 );
-const GuruWaitlistScreen = React.lazy(() =>
+const GuruWaitlistScreen = lazyWithRetry(() =>
   import('./screens/GuruWaitlistScreen').then((m) => ({ default: m.GuruWaitlistScreen }))
 );
 
