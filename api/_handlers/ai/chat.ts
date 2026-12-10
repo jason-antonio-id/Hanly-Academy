@@ -7,6 +7,8 @@ import {
   createGeminiClient,
   enforceAiQuotasAndRateLimits,
   enforcePrivacyPayload,
+  formatGeminiErrorResponse,
+  GeminiClassifiedError,
   generateJsonWithRetry,
   hasActiveStudentExamInSupabase,
   logAiRunMetadata,
@@ -28,6 +30,13 @@ import { ChatRequestSchema } from '../../_lib/validation.js';
 
 const CHAT_TIMEOUT_MS = 20_000;
 
+function flushSseHeaders(res: VercelResponse): void {
+  const flushable = res as VercelResponse & { flushHeaders?: () => void };
+  if (typeof flushable.flushHeaders === 'function') {
+    flushable.flushHeaders();
+  }
+}
+
 function sendTutorPayload(
   res: VercelResponse,
   stream: boolean,
@@ -37,6 +46,8 @@ function sendTutorPayload(
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    flushSseHeaders(res);
+    res.write(`data: ${JSON.stringify({ type: 'start' })}\n\n`);
     const answer = String(payload.answer || '');
     const chunkSize = Math.max(24, Math.ceil(answer.length / 8));
     for (let i = 0; i < answer.length; i += chunkSize) {
@@ -129,6 +140,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    flushSseHeaders(res);
+    res.write(`data: ${JSON.stringify({ type: 'start' })}\n\n`);
 
     try {
       const out = await generateJsonWithRetry({
@@ -139,6 +152,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         safetySettings: XIAO_BAO_SAFETY_SETTINGS,
         thinkingLevel: ThinkingLevel.LOW,
         timeoutMs: CHAT_TIMEOUT_MS,
+        feature: 'tutor_chat',
       });
       const normalized = normalizeTutorServerOutput(out, citations);
       const answer = String(normalized.answer || '');
@@ -166,7 +180,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         durationMs: Date.now() - startedAt,
       });
     } catch (err) {
-      if (err instanceof Error && err.message === 'AI_SAFETY_BLOCKED') {
+      if (
+        (err instanceof GeminiClassifiedError && err.code === 'safety_blocked') ||
+        (err instanceof Error && err.message === 'AI_SAFETY_BLOCKED')
+      ) {
         const refusal = buildRefusalTutorPayload(OFF_TOPIC_REFUSAL);
         const answer = String(refusal.answer || '');
         res.write(`data: ${JSON.stringify({ type: 'delta', delta: answer })}\n\n`);
@@ -175,14 +192,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         res.end();
         return;
       }
-      const isTimeout = err instanceof Error && err.message === 'AI_TIMEOUT';
+      const errOut = formatGeminiErrorResponse(err, {
+        feature: 'tutor_chat',
+        model: env.geminiModel,
+      });
       res.write(
         `data: ${JSON.stringify({
           type: 'error',
-          code: isTimeout ? 'timeout' : 'model_error',
-          error: isTimeout
-            ? 'Waktu tunggu Tutor Xiao Bao habis. Silakan coba lagi.'
-            : 'Gagal menerima respons dari Gemini.',
+          code: errOut.code,
+          error: errOut.message,
+          message: errOut.message,
         })}\n\n`
       );
       res.end();
@@ -199,6 +218,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       safetySettings: XIAO_BAO_SAFETY_SETTINGS,
       thinkingLevel: ThinkingLevel.LOW,
       timeoutMs: CHAT_TIMEOUT_MS,
+      feature: 'tutor_chat',
     });
     const normalized = normalizeTutorServerOutput(out, citations);
     const hash = crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex').slice(0, 16);
@@ -217,14 +237,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     });
     sendJson(res, 200, normalized);
   } catch (err) {
-    if (err instanceof Error && err.message === 'AI_SAFETY_BLOCKED') {
+    if (
+      (err instanceof GeminiClassifiedError && err.code === 'safety_blocked') ||
+      (err instanceof Error && err.message === 'AI_SAFETY_BLOCKED')
+    ) {
       sendJson(res, 200, buildRefusalTutorPayload(OFF_TOPIC_REFUSAL));
       return;
     }
-    const isTimeout = err instanceof Error && err.message === 'AI_TIMEOUT';
-    sendJson(res, isTimeout ? 504 : 502, {
-      code: isTimeout ? 'timeout' : 'model_error',
-      message: isTimeout ? 'Waktu tunggu Tutor Xiao Bao habis.' : 'Gagal menghubungi Tutor Xiao Bao.',
+    const errOut = formatGeminiErrorResponse(err, {
+      feature: 'tutor_chat',
+      model: env.geminiModel,
+    });
+    sendJson(res, errOut.httpStatus, {
+      code: errOut.code,
+      message: errOut.message,
     });
   }
 }

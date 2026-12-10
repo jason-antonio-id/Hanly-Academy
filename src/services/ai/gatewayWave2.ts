@@ -391,17 +391,31 @@ export async function streamServerAiChat(params: {
           output?: unknown;
           error?: string;
         };
-        if (evt.type === 'delta' && evt.delta) {
+        if (evt.type === 'start') {
+          continue;
+        } else if (evt.type === 'delta' && evt.delta) {
           textSoFar += evt.delta;
           params.onToken(textSoFar);
         } else if (evt.type === 'done' && evt.output) {
           finalPayload = parseAndValidateTutorOutput(evt.output, citations);
         } else if (evt.type === 'error') {
-          const evtObj = evt as { code?: string; error?: string };
-          throw new AiGatewayError(
-            evtObj.code === 'timeout' ? 'timeout' : 'model_error',
-            evtObj.error || 'Gagal menerima streaming AI.'
-          );
+          const evtObj = evt as { code?: string; error?: string; message?: string };
+          const statusHint =
+            evtObj.code === 'timeout'
+              ? 504
+              : evtObj.code === 'quota_exceeded'
+              ? 429
+              : evtObj.code === 'api_key_invalid'
+              ? 401
+              : evtObj.code === 'model_not_found'
+              ? 404
+              : evtObj.code === 'bad_request'
+              ? 400
+              : 502;
+          throw mapAiHttpError(statusHint, {
+            code: evtObj.code,
+            message: evtObj.message || evtObj.error,
+          });
         }
       } catch (e) {
         if (e instanceof AiGatewayError) throw e;

@@ -3,7 +3,9 @@ import {
   HarmBlockThreshold,
   HarmCategory,
   ThinkingLevel,
+  Type,
   type SafetySetting,
+  type Schema,
 } from '@google/genai';
 import type { VercelResponse } from '@vercel/node';
 import type { VerifiedUser } from './auth.js';
@@ -12,7 +14,7 @@ import { consumeRateLimit } from './rateLimit.js';
 import { getServerEnv, getServiceClient } from './supabase.js';
 import { findForbiddenPrivacyKey } from './validation.js';
 
-export { ThinkingLevel };
+export { ThinkingLevel, Type, type Schema };
 
 export const XIAO_BAO_SAFETY_SETTINGS: SafetySetting[] = [
   {
@@ -58,6 +60,250 @@ export function createGeminiClient(apiKey: string): GoogleGenAI {
   });
 }
 
+export type GeminiErrorCode =
+  | 'bad_request'
+  | 'api_key_invalid'
+  | 'model_not_found'
+  | 'quota_exceeded'
+  | 'upstream_unavailable'
+  | 'timeout'
+  | 'safety_blocked'
+  | 'bad_model_output';
+
+export class GeminiClassifiedError extends Error {
+  readonly code: GeminiErrorCode;
+  readonly httpStatus: number;
+  readonly retryable: boolean;
+  readonly rawMessage: string;
+  logged: boolean;
+
+  constructor(params: {
+    code: GeminiErrorCode;
+    httpStatus: number;
+    retryable: boolean;
+    message: string;
+    rawMessage?: string;
+    logged?: boolean;
+  }) {
+    super(params.message);
+    this.name = 'GeminiClassifiedError';
+    this.code = params.code;
+    this.httpStatus = params.httpStatus;
+    this.retryable = params.retryable;
+    this.rawMessage = params.rawMessage || params.message;
+    this.logged = Boolean(params.logged);
+  }
+}
+
+export function sanitizeGeminiLogMessage(message: string): string {
+  return String(message || '')
+    .replace(/AIza[A-Za-z0-9_-]{8,}/g, '[REDACTED_KEY]')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, 300);
+}
+
+export function getIndonesianGeminiErrorMessage(code: GeminiErrorCode): string {
+  switch (code) {
+    case 'api_key_invalid':
+      return 'Kunci Gemini di server tidak valid. Hubungi admin.';
+    case 'model_not_found':
+      return 'Model AI yang dipilih tidak tersedia.';
+    case 'quota_exceeded':
+      return 'Kuota API Gemini sedang habis. Coba beberapa menit lagi.';
+    case 'upstream_unavailable':
+      return 'Server Gemini sedang sibuk. Coba lagi sebentar.';
+    case 'timeout':
+      return 'Waktu tunggu AI habis. Coba lagi.';
+    case 'safety_blocked':
+      return 'Konten tidak dapat diproses oleh filter keamanan AI.';
+    case 'bad_model_output':
+      return 'Jawaban AI tidak sesuai format. Coba lagi.';
+    case 'bad_request':
+      return 'Permintaan AI tidak dapat diproses karena format input tidak valid.';
+  }
+}
+
+function extractHttpStatusFromError(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const obj = err as {
+    status?: unknown;
+    statusCode?: unknown;
+    code?: unknown;
+    response?: { status?: unknown };
+    cause?: { status?: unknown; statusCode?: unknown };
+  };
+  const candidates = [
+    obj.status,
+    obj.statusCode,
+    obj.response?.status,
+    obj.cause?.status,
+    obj.cause?.statusCode,
+    typeof obj.code === 'number' ? obj.code : undefined,
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'number' && c >= 100 && c <= 599) return c;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  const match = msg.match(/\b(400|401|403|404|429|500|502|503|504)\b/);
+  return match ? Number(match[1]) : undefined;
+}
+
+export function classifyGeminiError(err: unknown): {
+  code: GeminiErrorCode;
+  httpStatus: number;
+  retryable: boolean;
+  rawMessage: string;
+} {
+  if (err instanceof GeminiClassifiedError) {
+    return {
+      code: err.code,
+      httpStatus: err.httpStatus,
+      retryable: err.retryable,
+      rawMessage: err.rawMessage,
+    };
+  }
+
+  const rawMessage = err instanceof Error ? err.message : String(err || 'Unknown Gemini error');
+  const status = extractHttpStatusFromError(err);
+
+  if (
+    rawMessage === 'AI_TIMEOUT' ||
+    rawMessage === 'TTS_TIMEOUT' ||
+    status === 504 ||
+    (err instanceof Error && err.name === 'AbortError') ||
+    /DEADLINE_EXCEEDED|timed?\s*out/i.test(rawMessage)
+  ) {
+    return { code: 'timeout', httpStatus: 504, retryable: false, rawMessage };
+  }
+
+  if (rawMessage === 'AI_SAFETY_BLOCKED' || /SAFETY_BLOCKED/i.test(rawMessage)) {
+    return { code: 'safety_blocked', httpStatus: 400, retryable: false, rawMessage };
+  }
+
+  if (
+    err instanceof SyntaxError ||
+    rawMessage.startsWith('BAD_MODEL_OUTPUT:') ||
+    /JSON\.parse|Unexpected token|Unexpected end of JSON|is not valid JSON/i.test(rawMessage)
+  ) {
+    return { code: 'bad_model_output', httpStatus: 502, retryable: true, rawMessage };
+  }
+
+  if (
+    status === 401 ||
+    status === 403 ||
+    /API_KEY_INVALID|API key not valid|invalid api key|PERMISSION_DENIED|UNAUTHENTICATED|unauthorized/i.test(
+      rawMessage
+    )
+  ) {
+    return {
+      code: 'api_key_invalid',
+      httpStatus: status === 401 ? 401 : 403,
+      retryable: false,
+      rawMessage,
+    };
+  }
+
+  if (
+    status === 404 ||
+    /NOT_FOUND|is not found|not supported for generateContent|models\/[^\s]+\s+not found/i.test(
+      rawMessage
+    )
+  ) {
+    return { code: 'model_not_found', httpStatus: 404, retryable: false, rawMessage };
+  }
+
+  if (
+    status === 429 ||
+    /RESOURCE_EXHAUSTED|quota|rate limit|too many requests/i.test(rawMessage)
+  ) {
+    return { code: 'quota_exceeded', httpStatus: 429, retryable: false, rawMessage };
+  }
+
+  if (status === 400 || /INVALID_ARGUMENT|bad request|malformed/i.test(rawMessage)) {
+    return { code: 'bad_request', httpStatus: 400, retryable: false, rawMessage };
+  }
+
+  if (
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    /UNAVAILABLE|overloaded|ECONNRESET|ETIMEDOUT|ENOTFOUND|fetch failed|network/i.test(rawMessage)
+  ) {
+    return {
+      code: 'upstream_unavailable',
+      httpStatus: status && status >= 500 ? status : 503,
+      retryable: true,
+      rawMessage,
+    };
+  }
+
+  return {
+    code: 'upstream_unavailable',
+    httpStatus: status && status >= 400 ? status : 502,
+    retryable: true,
+    rawMessage,
+  };
+}
+
+export function logGeminiError(params: {
+  feature: string;
+  model: string;
+  code: GeminiErrorCode;
+  status: number;
+  message: string;
+}): void {
+  console.error(
+    JSON.stringify({
+      tag: 'gemini_error',
+      feature: params.feature,
+      model: params.model,
+      code: params.code,
+      status: params.status,
+      message: sanitizeGeminiLogMessage(params.message),
+    })
+  );
+}
+
+export function formatGeminiErrorResponse(
+  err: unknown,
+  context: { feature: string; model: string }
+): { httpStatus: number; code: GeminiErrorCode; message: string } {
+  const classified = classifyGeminiError(err);
+  if (err instanceof GeminiClassifiedError) {
+    if (!err.logged) {
+      logGeminiError({
+        feature: context.feature,
+        model: context.model,
+        code: err.code,
+        status: err.httpStatus,
+        message: err.rawMessage,
+      });
+      err.logged = true;
+    }
+    return {
+      httpStatus: err.httpStatus,
+      code: err.code,
+      message: err.message,
+    };
+  }
+
+  logGeminiError({
+    feature: context.feature,
+    model: context.model,
+    code: classified.code,
+    status: classified.httpStatus,
+    message: classified.rawMessage,
+  });
+
+  return {
+    httpStatus: classified.httpStatus,
+    code: classified.code,
+    message: getIndonesianGeminiErrorMessage(classified.code),
+  };
+}
+
 function parseJsonStrict(text: string): unknown {
   const cleaned = text
     .trim()
@@ -65,8 +311,13 @@ function parseJsonStrict(text: string): unknown {
     .replace(/^```\s*/i, '')
     .replace(/```$/i, '')
     .trim();
+  if (!cleaned) {
+    throw new Error('BAD_MODEL_OUTPUT: Respons model kosong');
+  }
   return JSON.parse(cleaned);
 }
+
+const RETRY_DELAY_MS = 600;
 
 export async function generateJsonWithRetry(params: {
   ai: GoogleGenAI;
@@ -77,28 +328,33 @@ export async function generateJsonWithRetry(params: {
   inlineImage?: { mimeType: string; data: string };
   safetySettings?: SafetySetting[];
   thinkingLevel?: ThinkingLevel;
+  responseSchema?: Schema;
   timeoutMs?: number;
+  feature?: string;
+  fallbackModel?: string;
 }): Promise<unknown> {
-  const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [
-    { text: params.userPrompt },
-  ];
-  if (params.inlineAudio?.data) {
-    parts.push({ inlineData: params.inlineAudio });
-  }
+  const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
   if (params.inlineImage?.data) {
     parts.push({ inlineData: params.inlineImage });
   }
+  if (params.inlineAudio?.data) {
+    parts.push({ inlineData: params.inlineAudio });
+  }
+  parts.push({ text: params.userPrompt });
 
+  const featureName = params.feature || 'gemini_json';
   const totalTimeoutMs = Math.max(100, params.timeoutMs ?? AI_TIMEOUT_MS);
   const deadline = Date.now() + totalTimeoutMs;
+  const liteModel = params.fallbackModel ?? getServerEnv().geminiModelLite;
 
-  const runOnce = async (remainingMs: number) => {
+  const runOnce = async (targetModel: string, remainingMs: number) => {
     const work = params.ai.models.generateContent({
-      model: params.model,
+      model: targetModel,
       contents: [{ role: 'user', parts }],
       config: {
         systemInstruction: params.systemInstruction,
         responseMimeType: 'application/json',
+        ...(params.responseSchema ? { responseSchema: params.responseSchema } : {}),
         ...(params.safetySettings ? { safetySettings: params.safetySettings } : {}),
         ...(params.thinkingLevel ? { thinkingConfig: { thinkingLevel: params.thinkingLevel } } : {}),
       },
@@ -123,49 +379,119 @@ export async function generateJsonWithRetry(params: {
     if (SAFETY_BLOCK_REASONS.has(finishReason) || Boolean(blockReason)) {
       throw new Error('AI_SAFETY_BLOCKED');
     }
+    const rawText = response.text || '';
     try {
-      return parseJsonStrict(response.text || '');
+      const parsed = parseJsonStrict(rawText);
+      if (parsed && typeof parsed === 'object' && (parsed as Record<string, unknown>).refused === true) {
+        console.error('[gemini] Model mengembalikan refused=true (300 char):', rawText.slice(0, 300));
+      }
+      return parsed;
     } catch (e) {
+      console.error('[gemini] Gagal parsing JSON mentah model (300 char):', rawText.slice(0, 300));
       if (e instanceof Error && /safety|blocked|prohibited/i.test(e.message)) {
         throw new Error('AI_SAFETY_BLOCKED');
       }
-      throw e;
+      const errMsg = e instanceof Error ? e.message : 'Invalid JSON';
+      throw new Error(errMsg.startsWith('BAD_MODEL_OUTPUT:') ? errMsg : `BAD_MODEL_OUTPUT: ${errMsg}`);
     }
   };
 
-  try {
-    return await runOnce(totalTimeoutMs);
-  } catch (err) {
-    if (
-      err instanceof Error &&
-      (err.message === 'AI_TIMEOUT' || err.message === 'AI_SAFETY_BLOCKED')
-    ) {
-      throw err;
+  let currentModel = params.model;
+  let retriedSameModel = false;
+  let usedLiteFallback = false;
+
+  while (true) {
+    const remainingMs = Math.max(1, deadline - Date.now());
+    try {
+      return await runOnce(currentModel, remainingMs);
+    } catch (err) {
+      const classified = classifyGeminiError(err);
+
+      if (
+        classified.code === 'model_not_found' &&
+        liteModel &&
+        liteModel !== currentModel &&
+        !usedLiteFallback &&
+        deadline - Date.now() > 500
+      ) {
+        console.warn(
+          JSON.stringify({
+            tag: 'gemini_model_fallback',
+            feature: featureName,
+            fromModel: currentModel,
+            toModel: liteModel,
+            message: sanitizeGeminiLogMessage(classified.rawMessage),
+          })
+        );
+        usedLiteFallback = true;
+        currentModel = liteModel;
+        continue;
+      }
+
+      if (
+        (classified.code === 'upstream_unavailable' || classified.code === 'bad_model_output') &&
+        !retriedSameModel &&
+        deadline - Date.now() > RETRY_DELAY_MS + 300
+      ) {
+        retriedSameModel = true;
+        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+        continue;
+      }
+
+      logGeminiError({
+        feature: featureName,
+        model: currentModel,
+        code: classified.code,
+        status: classified.httpStatus,
+        message: classified.rawMessage,
+      });
+
+      throw new GeminiClassifiedError({
+        code: classified.code,
+        httpStatus: classified.httpStatus,
+        retryable: classified.retryable,
+        message: getIndonesianGeminiErrorMessage(classified.code),
+        rawMessage: classified.rawMessage,
+        logged: true,
+      });
     }
-    const remaining = deadline - Date.now();
-    if (remaining <= 1000) {
-      throw err instanceof Error ? err : new Error('AI_TIMEOUT');
-    }
-    return await runOnce(remaining);
   }
 }
+
+const ACTIVE_EXAM_NO_DEADLINE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 
 export async function hasActiveStudentExamInSupabase(studentId: string): Promise<boolean> {
   try {
     const client = getServiceClient();
     const { data } = await client
       .from('attempts')
-      .select('id, deadline_at')
+      .select('id, deadline_at, started_at, updated_at')
       .eq('student_id', studentId)
       .eq('status', 'berjalan')
       .limit(5);
     if (!data || data.length === 0) return false;
     const now = Date.now();
-    return data.some((row) => {
-      const dl = (row as { deadline_at?: string }).deadline_at;
-      if (!dl) return true;
-      const ms = new Date(dl).getTime();
-      return Number.isNaN(ms) || ms >= now - 60_000;
+    return data.some((rawRow) => {
+      const row = rawRow as {
+        deadline_at?: string | null;
+        started_at?: string | null;
+        created_at?: string | null;
+        updated_at?: string | null;
+      };
+      if (row.deadline_at) {
+        const dlMs = new Date(row.deadline_at).getTime();
+        if (!Number.isNaN(dlMs)) {
+          return dlMs > now;
+        }
+      }
+      const createdRef = row.created_at || row.started_at || row.updated_at;
+      if (createdRef) {
+        const createdMs = new Date(createdRef).getTime();
+        if (!Number.isNaN(createdMs)) {
+          return now - createdMs <= ACTIVE_EXAM_NO_DEADLINE_MAX_AGE_MS;
+        }
+      }
+      return true;
     });
   } catch {
     return false;
@@ -195,8 +521,8 @@ export function checkAiKillSwitch(res: VercelResponse, subSwitch = true): boolea
   }
   if (!env.geminiApiKey) {
     sendJson(res, 503, {
-      code: 'model_error',
-      message: 'GEMINI_API_KEY belum dikonfigurasi pada server.',
+      code: 'api_key_invalid',
+      message: getIndonesianGeminiErrorMessage('api_key_invalid'),
     });
     return false;
   }

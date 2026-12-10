@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useMotionSafe } from '../lib/motion';
 import { downloadPrivateFileBlob, PrivateBucket } from '../lib/supabase/repos/storageRepo';
@@ -20,6 +20,9 @@ interface FilePreviewModalProps {
   onClose: () => void;
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
   isOpen,
   file,
@@ -31,6 +34,14 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => {
     let url: string | null = null;
@@ -68,17 +79,48 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const focusTimer = window.setTimeout(() => {
+      const panel = panelRef.current;
+      if (!panel) return;
+      if (document.activeElement && panel.contains(document.activeElement)) return;
+      const bodyField = bodyRef.current?.querySelector<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [contenteditable="true"]'
+      );
+      if (bodyField) {
+        bodyField.focus();
+        return;
+      }
+      const focusables = panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+      if (focusables.length > 0) {
+        focusables[0].focus();
+      } else {
+        panel.focus();
+      }
+    }, 10);
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     const origOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
+      window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = origOverflow;
+      const prev = previousFocusRef.current;
+      if (prev && prev.isConnected && typeof prev.focus === 'function') {
+        prev.focus();
+      }
+      previousFocusRef.current = null;
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (typeof document === 'undefined') return null;
 
@@ -125,11 +167,15 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
           />
 
           <motion.div
+            ref={panelRef}
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
             initial={{ opacity: 0, y: reduced ? 0 : 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: reduced ? 0 : 12 }}
             transition={{ duration: reduced ? 0.01 : 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 bg-surface rounded-none sm:rounded-sheet sm:border sm:border-line shadow-float w-full max-w-4xl h-dvh sm:h-auto sm:max-h-[92dvh] flex flex-col overflow-hidden"
+            className="relative z-10 bg-surface rounded-none sm:rounded-sheet sm:border sm:border-line shadow-float w-full max-w-4xl h-dvh sm:h-auto sm:max-h-[92dvh] flex flex-col overflow-hidden focus:outline-none"
           >
             <div className="pt-safe px-4 sm:px-6 py-3 sm:py-4 border-b border-line flex items-center justify-between gap-2 bg-canvas">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -193,7 +239,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto p-3 sm:p-6 pb-safe bg-surface-muted flex flex-col items-center custom-scrollbar">
+            <div ref={bodyRef} className="flex-1 overflow-y-auto p-3 sm:p-6 pb-safe bg-surface-muted flex flex-col items-center custom-scrollbar">
               {loading && (
                 <div className="py-20 flex flex-col items-center gap-2 text-xs text-ink-muted">
                   <span className="material-symbols-outlined animate-spin text-[24px] text-primary">

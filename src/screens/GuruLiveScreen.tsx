@@ -7,8 +7,10 @@ import { LiveEndedSummaryCard } from '../components/live/LiveQuizSubcards';
 import { useAuth } from '../context/AuthContext';
 import { nowDateTimeStr } from '../lib/date';
 import { createUniqueId } from '../lib/id';
+import { toPgUuid } from '../lib/supabase/repos/shared';
 import { dbActions, useDb } from '../store/db';
 import { useLiveSession, usePresence } from '../store/live';
+import { localLiveRepo } from '../store/live/localLiveRepo';
 import { computeRemainingTimeMs } from '../store/live/utils';
 import type { AttemptEntity, LiveQuizMode, LiveSessionEntity } from '../store/types';
 import { showToast } from '../utils/toast';
@@ -44,19 +46,34 @@ export const GuruLiveScreen: React.FC = () => {
 
   useEffect(() => {
     if (!sessionId) {
-      repo.listSessions().then(setRecentSessions).catch(() => {});
+      Promise.all([
+        repo.listSessions().catch(() => [] as LiveSessionEntity[]),
+        backendMode === 'supabase'
+          ? localLiveRepo.listSessions().catch(() => [] as LiveSessionEntity[])
+          : Promise.resolve([] as LiveSessionEntity[]),
+      ]).then(([remoteList, localList]) => {
+        const merged = [...remoteList];
+        for (const item of localList) {
+          if (!merged.some((r) => r.id === item.id)) merged.push(item);
+        }
+        setRecentSessions(merged.sort((a, b) => b.updatedAtMs - a.updatedAtMs));
+      });
     }
-  }, [repo, sessionId]);
+  }, [backendMode, repo, sessionId]);
 
   useEffect(() => {
     const id = window.setInterval(() => setTick((t) => t + 1), 500);
     return () => window.clearInterval(id);
   }, []);
 
-  const quiz = useMemo(
-    () => db.quizzes.find((q) => q.id === (session?.quizId || selectedQuizId)) || db.quizzes[0] || null,
-    [db.quizzes, session?.quizId, selectedQuizId]
-  );
+  const quiz = useMemo(() => {
+    const target = session?.quizId || selectedQuizId;
+    return (
+      db.quizzes.find((q) => q.id === target || (target ? toPgUuid(q.id) === target : false)) ||
+      db.quizzes[0] ||
+      null
+    );
+  }, [db.quizzes, session?.quizId, selectedQuizId]);
 
   const sessionQuestions = useMemo(
     () =>
@@ -68,24 +85,36 @@ export const GuruLiveScreen: React.FC = () => {
 
   const handleCreateSession = async () => {
     if (!quiz) return showToast('Pilih paket kuis terlebih dahulu.');
+    const inputPayload = {
+      quizId: quiz.id,
+      quizTitle: quiz.title,
+      questionsSnapshot: quiz.questions,
+      classId: selectedClassId || undefined,
+      teacherId,
+      mode,
+      teamCount: mode === 'tim' ? teamCount : undefined,
+      timePerQuestionSec,
+      speedBonus,
+      leaderboardMode,
+      lateJoin,
+      allowGuests,
+    };
     try {
-      const created = await repo.createSession({
-        quizId: quiz.id,
-        quizTitle: quiz.title,
-        questionsSnapshot: quiz.questions,
-        classId: selectedClassId || undefined,
-        teacherId,
-        mode,
-        teamCount: mode === 'tim' ? teamCount : undefined,
-        timePerQuestionSec,
-        speedBonus,
-        leaderboardMode,
-        lateJoin,
-        allowGuests,
-      });
+      const created = await repo.createSession(inputPayload);
       navigate(`/guru/live/${created.id}`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal membuat sesi Kuis Live.');
+      const msg = err instanceof Error ? err.message : 'Gagal membuat sesi Kuis Live.';
+      if (quiz.id.startsWith('sim-') && backendMode === 'supabase') {
+        try {
+          const localCreated = await localLiveRepo.createSession(inputPayload);
+          showToast('Kuis demo berjalan lokal di perangkat ini.');
+          navigate(`/guru/live/${localCreated.id}`);
+          return;
+        } catch {
+          // Fall through to showing original error
+        }
+      }
+      showToast(msg);
     }
   };
 
@@ -313,6 +342,16 @@ export const GuruLiveScreen: React.FC = () => {
           </div>
         }
       />
+
+      {(session.id.startsWith('live_') || backendMode === 'local') && session.status !== 'ended' && (
+        <div
+          role="status"
+          className="p-3 rounded-xl bg-warning-soft border border-warning-border text-xs text-ink flex items-center gap-2"
+        >
+          <span className="material-symbols-outlined text-[16px] text-warning shrink-0">info</span>
+          <span>Kuis demo berjalan lokal di perangkat ini, siswa di perangkat lain tidak bisa bergabung.</span>
+        </div>
+      )}
 
       {session.status === 'lobby' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

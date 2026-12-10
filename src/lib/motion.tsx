@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import type { Variants } from 'motion/react';
@@ -141,6 +141,9 @@ export const AnimatedCounter: React.FC<{
   return <span>{formatter(displayVal)}</span>;
 };
 
+const MODAL_FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export const AnimatedModal: React.FC<{
   isOpen: boolean;
   onClose: () => void;
@@ -149,16 +152,55 @@ export const AnimatedModal: React.FC<{
   className?: string;
 }> = ({ isOpen, onClose, children, maxWidth = 'max-w-lg', className = '' }) => {
   const shouldReduceMotion = useMotionSafe();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
 
   useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const focusTimer = window.setTimeout(() => {
+      const panel = panelRef.current;
+      if (!panel) return;
+      if (document.activeElement && panel.contains(document.activeElement)) return;
+      const bodyField = panel.querySelector<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [contenteditable="true"]'
+      );
+      if (bodyField) {
+        bodyField.focus();
+        return;
+      }
+      const focusables = panel.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE_SELECTOR);
+      if (focusables.length > 0) {
+        focusables[0].focus();
+      } else {
+        panel.focus();
+      }
+    }, 10);
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', handleKeyDown);
+      const prev = previousFocusRef.current;
+      if (prev && prev.isConnected && typeof prev.focus === 'function') {
+        prev.focus();
+      }
+      previousFocusRef.current = null;
+    };
+  }, [isOpen]);
 
   if (typeof document === 'undefined') return null;
 
@@ -175,12 +217,16 @@ export const AnimatedModal: React.FC<{
             onClick={onClose}
           />
           <motion.div
+            ref={panelRef}
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
             custom={shouldReduceMotion}
             variants={modalPanelVariants}
             initial="initial"
             animate="animate"
             exit="exit"
-            className={`relative z-10 w-full ${maxWidth} bg-surface rounded-t-sheet sm:rounded-sheet shadow-float border border-line overflow-hidden max-h-[92dvh] overflow-y-auto pb-safe ${className}`}
+            className={`relative z-10 w-full ${maxWidth} bg-surface rounded-t-sheet sm:rounded-sheet shadow-float border border-line overflow-hidden max-h-[92dvh] overflow-y-auto pb-safe focus:outline-none ${className}`}
             onClick={(e) => e.stopPropagation()}
           >
             {children}

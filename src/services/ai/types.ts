@@ -18,6 +18,11 @@ export type AiErrorCode =
   | 'rate_limited'
   | 'quota_exceeded'
   | 'invalid_input'
+  | 'bad_request'
+  | 'api_key_invalid'
+  | 'model_not_found'
+  | 'upstream_unavailable'
+  | 'bad_model_output'
   | 'safety_blocked'
   | 'model_error'
   | 'timeout'
@@ -51,6 +56,41 @@ export function mapAiHttpError(
   const serverMsg = (bodyErr?.message || bodyErr?.error || '').trim();
   const rawCode = bodyErr?.code;
 
+  if (rawCode === 'api_key_invalid') {
+    return new AiGatewayError(
+      'api_key_invalid',
+      serverMsg || 'Kunci Gemini di server tidak valid. Hubungi admin.',
+      { recoverable: false, httpStatus: status || 401 }
+    );
+  }
+  if (rawCode === 'model_not_found' || status === 404) {
+    return new AiGatewayError(
+      'model_not_found',
+      serverMsg || 'Model AI yang dipilih tidak tersedia.',
+      { recoverable: false, httpStatus: status || 404 }
+    );
+  }
+  if (rawCode === 'bad_request') {
+    return new AiGatewayError(
+      'bad_request',
+      serverMsg || 'Permintaan AI tidak dapat diproses karena format input tidak valid.',
+      { recoverable: false, httpStatus: status || 400 }
+    );
+  }
+  if (rawCode === 'bad_model_output') {
+    return new AiGatewayError(
+      'bad_model_output',
+      serverMsg || 'Jawaban AI tidak sesuai format. Coba lagi.',
+      { recoverable: false, httpStatus: status || 502 }
+    );
+  }
+  if (rawCode === 'upstream_unavailable') {
+    return new AiGatewayError(
+      'upstream_unavailable',
+      serverMsg || 'Server Gemini sedang sibuk. Coba lagi sebentar.',
+      { recoverable: false, httpStatus: status || 503 }
+    );
+  }
   if (status === 401) {
     return new AiGatewayError(
       'unapproved_mode',
@@ -89,7 +129,10 @@ export function mapAiHttpError(
   if (status === 429 || rawCode === 'rate_limited' || rawCode === 'quota_exceeded') {
     return new AiGatewayError(
       rawCode === 'quota_exceeded' ? 'quota_exceeded' : 'rate_limited',
-      serverMsg || 'Permintaan AI terlalu cepat atau kuota harian telah tercapai.',
+      serverMsg ||
+        (rawCode === 'quota_exceeded'
+          ? 'Kuota API Gemini sedang habis. Coba beberapa menit lagi.'
+          : 'Permintaan AI terlalu cepat atau kuota harian telah tercapai.'),
       { retryAfterSec: bodyErr?.retryAfterSec, recoverable: rawCode !== 'quota_exceeded', httpStatus: 429 }
     );
   }

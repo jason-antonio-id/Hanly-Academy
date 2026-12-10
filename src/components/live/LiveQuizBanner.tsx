@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useDb } from '../../store/db';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase/client';
+import { toPgUuid } from '../../lib/supabase/repos/shared';
 import { isAppOnline } from '../../lib/sync/connectivity';
 import { getLiveRepo } from '../../store/live';
 import { Badge, Button } from '../ui';
@@ -38,6 +39,15 @@ export const LiveQuizBanner: React.FC = () => {
     return db.classes.filter((c) => c.studentIds.includes(student.id)).map((c) => c.id);
   }, [db.classes, student]);
 
+  const enrolledClassLookup = useMemo(() => {
+    const set = new Set<string>();
+    for (const id of enrolledClassIds) {
+      set.add(id);
+      set.add(toPgUuid(id));
+    }
+    return set;
+  }, [enrolledClassIds]);
+
   const hiddenRoute =
     location.pathname.startsWith('/siswa/live') || location.pathname.startsWith('/join');
 
@@ -61,7 +71,7 @@ export const LiveQuizBanner: React.FC = () => {
 
           if (cancelled) return;
           const match = (data || []).find(
-            (row) => !row.class_id || enrolledClassIds.includes(row.class_id)
+            (row) => !row.class_id || enrolledClassLookup.has(row.class_id)
           );
           if (match) {
             setActiveSession({
@@ -82,7 +92,9 @@ export const LiveQuizBanner: React.FC = () => {
         const match = list.find(
           (s) =>
             (s.status === 'lobby' || s.status === 'running') &&
-            (!s.classId || enrolledClassIds.includes(s.classId))
+            (!s.classId ||
+              enrolledClassLookup.has(s.classId) ||
+              enrolledClassLookup.has(toPgUuid(s.classId)))
         );
         setActiveSession(
           match
@@ -124,7 +136,7 @@ export const LiveQuizBanner: React.FC = () => {
       window.clearInterval(interval);
       window.removeEventListener('storage', onStorage);
     };
-  }, [enrolledClassIds, hiddenRoute, user]);
+  }, [enrolledClassLookup, hiddenRoute, user]);
 
   if (!activeSession || hiddenRoute) return null;
 

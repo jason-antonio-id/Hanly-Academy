@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, useMotionSafe } from '../../lib/motion';
 
@@ -11,6 +11,9 @@ interface BottomSheetProps {
   className?: string;
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export const BottomSheet: React.FC<BottomSheetProps> = ({
   isOpen,
   onClose,
@@ -20,20 +23,59 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   className = '',
 }) => {
   const shouldReduceMotion = useMotionSafe();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => {
     if (!isOpen) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const focusTimer = window.setTimeout(() => {
+      const panel = panelRef.current;
+      if (!panel) return;
+      if (document.activeElement && panel.contains(document.activeElement)) return;
+      const bodyField = bodyRef.current?.querySelector<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [contenteditable="true"]'
+      );
+      if (bodyField) {
+        bodyField.focus();
+        return;
+      }
+      const focusables = panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+      if (focusables.length > 0) {
+        focusables[0].focus();
+      } else {
+        panel.focus();
+      }
+    }, 10);
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     const origOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
+      window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = origOverflow;
+      const prev = previousFocusRef.current;
+      if (prev && prev.isConnected && typeof prev.focus === 'function') {
+        prev.focus();
+      }
+      previousFocusRef.current = null;
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (typeof document === 'undefined') return null;
 
@@ -51,6 +93,10 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           />
 
           <motion.div
+            ref={panelRef}
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
             initial={{ y: shouldReduceMotion ? 0 : '100%' }}
             animate={{ y: 0 }}
             exit={{ y: shouldReduceMotion ? 0 : '100%' }}
@@ -59,7 +105,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
                 ? { duration: 0.01 }
                 : { type: 'spring', stiffness: 400, damping: 36, mass: 0.85 }
             }
-            className={`relative z-10 w-full max-w-lg bg-surface rounded-t-sheet shadow-float border-t border-line flex flex-col ${maxHeight} pb-safe overflow-hidden ${className}`}
+            className={`relative z-10 w-full max-w-lg bg-surface rounded-t-sheet shadow-float border-t border-line flex flex-col ${maxHeight} pb-safe overflow-hidden focus:outline-none ${className}`}
             onClick={(e) => e.stopPropagation()}
           >
             {/* Drag Handle & Title */}
@@ -83,7 +129,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
             </div>
 
             {/* Scrollable Content */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
+            <div ref={bodyRef} className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
               {children}
             </div>
           </motion.div>

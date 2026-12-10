@@ -5,6 +5,7 @@ import {
   createGeminiClient,
   enforceAiQuotasAndRateLimits,
   enforcePrivacyPayload,
+  formatGeminiErrorResponse,
   generateJsonWithRetry,
   ThinkingLevel,
 } from '../../_lib/gemini.js';
@@ -59,13 +60,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       userPrompt,
       thinkingLevel: ThinkingLevel.MEDIUM,
       timeoutMs: 25_000,
+      feature: 'question_review',
     });
     sendJson(res, 200, out);
   } catch (err) {
-    const isTimeout = err instanceof Error && err.message === 'AI_TIMEOUT';
-    sendJson(res, isTimeout ? 504 : 502, {
-      code: isTimeout ? 'timeout' : 'model_error',
-      message: isTimeout ? 'Waktu tunggu telaah QA habis.' : 'Gagal menelaah kualitas soal.',
+    const errOut = formatGeminiErrorResponse(err, {
+      feature: 'question_review',
+      model: env.geminiModel,
+    });
+    sendJson(res, errOut.httpStatus, {
+      code: errOut.code,
+      message: errOut.message,
     });
   }
 }

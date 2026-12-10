@@ -2,7 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { z } from 'zod';
 import { requireAuthUser } from '../../_lib/auth.js';
-import { checkAiKillSwitch, enforcePrivacyPayload } from '../../_lib/gemini.js';
+import { checkAiKillSwitch, enforcePrivacyPayload, formatGeminiErrorResponse } from '../../_lib/gemini.js';
 import { getJsonBody, methodNotAllowed, sendJson } from '../../_lib/http.js';
 import { consumeRateLimit } from '../../_lib/rateLimit.js';
 import { getServerEnv } from '../../_lib/supabase.js';
@@ -161,9 +161,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     )?.inlineData;
 
     if (!inlineAudio?.data) {
-      sendJson(res, 502, {
-        code: 'model_error',
-        message: 'Layanan suara Mandarin belum mengembalikan data audio.',
+      const errOut = formatGeminiErrorResponse(
+        new Error('BAD_MODEL_OUTPUT: Layanan suara tidak mengembalikan data audio'),
+        { feature: 'tts', model: TTS_MODEL }
+      );
+      sendJson(res, errOut.httpStatus, {
+        code: errOut.code,
+        message: errOut.message,
       });
       return;
     }
@@ -185,10 +189,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     setCachedTts(cacheKey, finalPayload);
     sendJson(res, 200, finalPayload);
   } catch (err) {
-    const isTimeout = err instanceof Error && err.message === 'TTS_TIMEOUT';
-    sendJson(res, isTimeout ? 504 : 502, {
-      code: isTimeout ? 'timeout' : 'model_error',
-      message: isTimeout ? 'Waktu tunggu pembuatan audio Mandarin habis.' : 'Gagal menghasilkan audio Mandarin.',
+    const errOut = formatGeminiErrorResponse(err, {
+      feature: 'tts',
+      model: TTS_MODEL,
+    });
+    sendJson(res, errOut.httpStatus, {
+      code: errOut.code,
+      message: errOut.message,
     });
   } finally {
     if (timer) clearTimeout(timer);

@@ -161,6 +161,14 @@ export async function runAllAiDiagnosticChecks(): Promise<DiagnosticCheckItem[]>
   return checks;
 }
 
+interface AiPingResult {
+  ok: boolean;
+  model?: string;
+  code: string;
+  message: string;
+  latencyMs: number;
+}
+
 export const AiDiagnosticsPanel: React.FC = () => {
   const { user } = useAuth();
   const { db } = useDb();
@@ -168,6 +176,7 @@ export const AiDiagnosticsPanel: React.FC = () => {
   const [checks, setChecks] = useState<DiagnosticCheckItem[] | null>(null);
   const [running, setRunning] = useState(false);
   const [aiConn, setAiConn] = useState<ServerHealthProbeResult | null>(null);
+  const [aiPing, setAiPing] = useState<AiPingResult | null>(null);
   const [aiConnLoading, setAiConnLoading] = useState(false);
 
   const handleTestAiConnection = useCallback(async () => {
@@ -175,6 +184,53 @@ export const AiDiagnosticsPanel: React.FC = () => {
     try {
       const res = await probeAiServerHealth(true);
       setAiConn(res);
+      if (isAiDemoMode()) {
+        setAiPing({
+          ok: true,
+          model: res.model || DEFAULT_AI_MODEL,
+          code: 'demo',
+          message: 'Mode demo aktif — uji langsung Gemini dilewati.',
+          latencyMs: 0,
+        });
+        return;
+      }
+      const token = await getAccessToken();
+      if (!token) {
+        setAiPing({
+          ok: false,
+          model: res.model || DEFAULT_AI_MODEL,
+          code: 'unauthenticated',
+          message: 'Token sesi login tidak ditemukan.',
+          latencyMs: 0,
+        });
+        return;
+      }
+      const started = Date.now();
+      const pingRes = await fetch('/api/ai/ping', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      const latencyFallback = Date.now() - started;
+      const body = (await pingRes.json().catch(() => ({}))) as Partial<AiPingResult>;
+      setAiPing({
+        ok: Boolean(body.ok) && pingRes.ok,
+        model: body.model || res.model || DEFAULT_AI_MODEL,
+        code: body.code || (pingRes.ok ? 'ok' : `http_${pingRes.status}`),
+        message:
+          body.message ||
+          (pingRes.ok ? 'Koneksi Gemini AI berhasil.' : `Ping AI mengembalikan HTTP ${pingRes.status}.`),
+        latencyMs: typeof body.latencyMs === 'number' ? body.latencyMs : latencyFallback,
+      });
+    } catch (err) {
+      setAiPing({
+        ok: false,
+        code: 'network_error',
+        message: err instanceof Error ? err.message : 'Gagal menghubungi endpoint /api/ai/ping.',
+        latencyMs: 0,
+      });
     } finally {
       setAiConnLoading(false);
     }
@@ -323,13 +379,30 @@ export const AiDiagnosticsPanel: React.FC = () => {
                   {aiConn.demoMode ? 'Aktif' : 'Tidak'}
                 </Badge>
               </div>
+              {aiPing && (
+                <>
+                  <div className="px-3.5 py-2 flex items-center justify-between gap-2">
+                    <span className="font-medium text-ink">Ping Gemini (/api/ai/ping)</span>
+                    <Badge tone={aiPing.ok ? 'success' : 'danger'}>
+                      {aiPing.ok ? `Terhubung · ${aiPing.latencyMs}ms` : `Gagal (${aiPing.code})`}
+                    </Badge>
+                  </div>
+                  <div
+                    className={`px-3.5 py-2 text-xs ${
+                      aiPing.ok ? 'text-ink-muted' : 'text-danger bg-danger-soft'
+                    }`}
+                  >
+                    {aiPing.message}
+                  </div>
+                </>
+              )}
               {aiConn.error && (
                 <div className="px-3.5 py-2 text-danger bg-danger-soft">{aiConn.error}</div>
               )}
             </div>
           ) : (
             <p className="text-xs text-ink-muted">
-              Tekan &ldquo;Tes Koneksi AI&rdquo; untuk memeriksa status konfigurasi Gemini &amp; Supabase di server.
+              Tekan &ldquo;Tes Koneksi AI&rdquo; untuk memeriksa status konfigurasi dan menguji koneksi Gemini di server.
             </p>
           )}
         </div>

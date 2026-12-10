@@ -25,6 +25,26 @@ import { AiChatComposer, type AiChatSource } from './AiChatComposer';
 import { AiChatMessageList } from './AiChatMessageList';
 import { AiChatSidebar } from './AiChatSidebar';
 import { buildDraftLessonSnapshotFromChat } from './aiChatUtils';
+import {
+  readLastTutorSessionId,
+  usePersistentDraft,
+  writeLastTutorSessionId,
+} from '../../hooks/usePersistentDraft';
+
+const TYPEWRITER_CHARS_PER_SEC = 40;
+
+function isReducedMotionPreferred(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (
+    typeof document !== 'undefined' &&
+    document.documentElement?.getAttribute('data-reduced-motion') === 'true'
+  ) {
+    return true;
+  }
+  return typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false;
+}
 
 interface AiChatViewProps {
   role: 'siswa' | 'guru';
@@ -32,6 +52,13 @@ interface AiChatViewProps {
   pseudonymId: string;
   defaultClassId?: string;
   defaultHskLevel?: string;
+}
+
+interface TransientChatError {
+  message: string;
+  lastPrompt: string;
+  mode: 'chat' | 'quiz_me';
+  source: AiChatSource;
 }
 
 export const AiChatView: React.FC<AiChatViewProps> = ({
@@ -49,10 +76,10 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
   const baseRoute = role === 'siswa' ? '/siswa/xiaobao' : '/guru/asisten';
   const assistantTitle = role === 'siswa' ? 'Tutor Xiao Bao' : 'Asisten Guru';
 
-  const [input, setInput] = useState(() => searchParams.get('q') || '');
   const [selectedClassId, setSelectedClassId] = useState(defaultClassId);
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState('');
+  const [chatError, setChatError] = useState<TransientChatError | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [sharedMsgIds, setSharedMsgIds] = useState<Set<string>>(new Set());
   const [flashcardDraft, setFlashcardDraft] = useState<{
@@ -62,6 +89,8 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
     example: string;
   } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const revealedTextRef = useRef<string>('');
   const connectivity = useConnectivity();
   const offlineQueue = useOfflineAiQueue();
   const pendingTutorCount = offlineQueue.filter((q) => q.type === 'tutor').length;
@@ -78,8 +107,25 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
     if (routeSessionId) {
       return mySessions.find((s) => s.id === routeSessionId);
     }
+    const savedId = readLastTutorSessionId(ownerId);
+    if (savedId) {
+      const saved = mySessions.find((s) => s.id === savedId);
+      if (saved) return saved;
+    }
     return mySessions[0];
-  }, [mySessions, routeSessionId]);
+  }, [mySessions, ownerId, routeSessionId]);
+
+  const [input, setInput, { clearDraft: clearComposerDraft }] = usePersistentDraft<string>(
+    `chat-draft:${role}:${activeSession?.id || 'new'}`,
+    searchParams.get('q') || '',
+    { userId: ownerId }
+  );
+
+  useEffect(() => {
+    if (activeSession?.id && mySessions.some((s) => s.id === activeSession.id)) {
+      writeLastTutorSessionId(ownerId, activeSession.id);
+    }
+  }, [activeSession?.id, mySessions, ownerId]);
 
   const activeMessages = useMemo(() => {
     if (!activeSession) return [];
@@ -98,17 +144,22 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
   }, [db.classes, ownerId, role]);
 
   useEffect(() => {
-    if (searchParams.get('q')) {
-      setInput(searchParams.get('q') || '');
+    const q = searchParams.get('q');
+    if (q) {
+      setInput(q);
       const nextParams = new URLSearchParams(searchParams);
       nextParams.delete('q');
       setSearchParams(nextParams, { replace: true });
     }
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, setInput]);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
     };
   }, []);
 
@@ -129,21 +180,28 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
     [db.lessonPlans, db.materials, selectedClassId]
   );
 
+  const cancelTypewriterRaf = () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  };
+
   const handleStop = () => {
     abortRef.current?.abort();
-    abortRef.current = null;
-    setIsStreaming(false);
-    setStreamingText('');
+    cancelTypewriterRaf();
   };
 
   const handleNewChat = () => {
     handleStop();
+    setChatError(null);
     const created = dbActions.createTutorSession({
       ownerId,
       role,
       classId: selectedClassId || undefined,
       title: 'Obrolan Baru',
     });
+    writeLastTutorSessionId(ownerId, created.id);
     setHistoryOpen(false);
     navigate(`${baseRoute}/${created.id}`);
   };
@@ -151,10 +209,13 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
   const sendMessageFlow = async (
     rawPrompt?: string,
     mode: 'chat' | 'quiz_me' = 'chat',
-    source: AiChatSource = 'gemini'
+    source: AiChatSource = 'gemini',
+    options?: { skipSaveUserMessage?: boolean }
   ) => {
     const clean = (rawPrompt ?? input).trim();
     if (!clean || isStreaming) return;
+
+    setChatError(null);
 
     let targetSession = activeSession;
     if (!targetSession) {
@@ -164,6 +225,7 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
         classId: selectedClassId || undefined,
         title: hasActiveExam ? 'Ujian sedang berlangsung' : buildLocalSessionTitle(clean),
       });
+      writeLastTutorSessionId(ownerId, targetSession.id);
       navigate(`${baseRoute}/${targetSession.id}`, { replace: true });
     }
 
@@ -172,16 +234,18 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
       (targetSession.title === 'Obrolan Baru' || !targetSession.title);
 
     if (rawPrompt === undefined || rawPrompt === input) {
-      setInput('');
+      clearComposerDraft();
     }
 
     if (hasActiveExam) {
-      dbActions.saveTutorMessage({
-        sessionId: targetSession.id,
-        ownerId,
-        role: 'user',
-        text: clean,
-      });
+      if (!options?.skipSaveUserMessage) {
+        dbActions.saveTutorMessage({
+          sessionId: targetSession.id,
+          ownerId,
+          role: 'user',
+          text: clean,
+        });
+      }
       dbActions.saveTutorMessage({
         sessionId: targetSession.id,
         ownerId,
@@ -196,12 +260,14 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
       return;
     }
 
-    dbActions.saveTutorMessage({
-      sessionId: targetSession.id,
-      ownerId,
-      role: 'user',
-      text: clean,
-    });
+    if (!options?.skipSaveUserMessage) {
+      dbActions.saveTutorMessage({
+        sessionId: targetSession.id,
+        ownerId,
+        role: 'user',
+        text: clean,
+      });
+    }
 
     if (isFirstTurn) {
       dbActions.updateTutorSession(targetSession.id, {
@@ -220,7 +286,11 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
     const hskLevel = activeCls?.level || defaultHskLevel;
 
     const { chunks: contextChunks, grounded } = retrieveTopBm25Chunks(clean, classDocs, 6);
-    const recentTurns = activeMessages.slice(-6).map((m) => ({
+    const turnSource =
+      options?.skipSaveUserMessage && activeMessages[activeMessages.length - 1]?.role === 'user'
+        ? activeMessages.slice(0, -1)
+        : activeMessages;
+    const recentTurns = turnSource.slice(-6).map((m) => ({
       role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
       text: m.text,
     }));
@@ -243,15 +313,77 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
         });
         showToast('Offline: pertanyaan diantrekan dan akan dijawab otomatis saat tersambung.');
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Antrean offline penuh.');
+        const msg = err instanceof Error ? err.message : 'Antrean offline penuh.';
+        setChatError({ message: msg, lastPrompt: clean, mode, source });
       }
       return;
     }
 
     const controller = new AbortController();
     abortRef.current = controller;
+    revealedTextRef.current = '';
     setIsStreaming(true);
     setStreamingText('');
+
+    const reducedMotion = isReducedMotionPreferred();
+    let targetText = '';
+    let revealedCount = 0;
+    let networkDone = false;
+    let carryChars = 0;
+    let lastFrameTs = 0;
+    let finishReveal: (() => void) | null = null;
+    let rejectReveal: ((reason?: unknown) => void) | null = null;
+
+    const startLoopIfNeeded = () => {
+      if (reducedMotion || rafRef.current !== null || controller.signal.aborted) return;
+      lastFrameTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const step = (now: number) => {
+        if (controller.signal.aborted) {
+          rafRef.current = null;
+          rejectReveal?.(new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        const dtMs = Math.max(0, Math.min(100, now - lastFrameTs));
+        lastFrameTs = now;
+        carryChars += (dtMs * TYPEWRITER_CHARS_PER_SEC) / 1000;
+        const whole = Math.floor(carryChars);
+        if (whole > 0) {
+          carryChars -= whole;
+          const nextCount = Math.min(targetText.length, revealedCount + whole);
+          if (nextCount > revealedCount) {
+            revealedCount = nextCount;
+            const slice = targetText.slice(0, revealedCount);
+            revealedTextRef.current = slice;
+            setStreamingText(slice);
+          }
+        }
+        if (!networkDone || revealedCount < targetText.length) {
+          rafRef.current = requestAnimationFrame(step);
+        } else {
+          rafRef.current = null;
+          finishReveal?.();
+        }
+      };
+      rafRef.current = requestAnimationFrame(step);
+    };
+
+    const handleStreamToken = (acc: string) => {
+      if (controller.signal.aborted) return;
+      targetText = acc;
+      if (reducedMotion) {
+        revealedCount = acc.length;
+        revealedTextRef.current = acc;
+        setStreamingText(acc);
+        return;
+      }
+      if (revealedCount === 0 && acc.length > 0) {
+        revealedCount = 1;
+        const firstSlice = acc.slice(0, 1);
+        revealedTextRef.current = firstSlice;
+        setStreamingText(firstSlice);
+      }
+      startLoopIfNeeded();
+    };
 
     try {
       if (role === 'siswa' && source === 'gemini') {
@@ -276,13 +408,34 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
           ? await streamSimulatedAiChat({
               input: chatInput,
               signal: controller.signal,
-              onToken: (acc) => setStreamingText(acc),
+              onToken: handleStreamToken,
             })
           : await streamServerAiChat({
               input: chatInput,
               signal: controller.signal,
-              onToken: (acc) => setStreamingText(acc),
+              onToken: handleStreamToken,
             });
+
+      targetText = out.answer;
+      networkDone = true;
+
+      if (reducedMotion) {
+        revealedCount = targetText.length;
+        revealedTextRef.current = targetText;
+        setStreamingText(targetText);
+      } else if (revealedCount < targetText.length && !controller.signal.aborted) {
+        await new Promise<void>((resolve, reject) => {
+          finishReveal = resolve;
+          rejectReveal = reject;
+          const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+          controller.signal.addEventListener('abort', onAbort, { once: true });
+          startLoopIfNeeded();
+        });
+      }
+
+      if (controller.signal.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
 
       dbActions.saveTutorMessage({
         sessionId: targetSession.id,
@@ -302,20 +455,28 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
             })),
       });
     } catch (err) {
+      cancelTypewriterRaf();
       if (!controller.signal.aborted) {
         const msg = err instanceof Error ? err.message : 'Layanan AI tidak merespons saat ini.';
-        showToast(msg);
-      } else if (streamingText.trim()) {
+        setChatError({
+          message: msg,
+          lastPrompt: clean,
+          mode,
+          source,
+        });
+      } else if (revealedTextRef.current.trim()) {
         dbActions.saveTutorMessage({
           sessionId: targetSession.id,
           ownerId,
           role: 'assistant',
-          text: `${streamingText.trim()}\n\n(Dihentikan pengguna)`,
+          text: `${revealedTextRef.current.trim()}\n\n(Dihentikan pengguna)`,
           grounded,
         });
       }
     } finally {
+      cancelTypewriterRaf();
       abortRef.current = null;
+      revealedTextRef.current = '';
       setIsStreaming(false);
       setStreamingText('');
     }
@@ -422,6 +583,7 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
       titleLabel={assistantTitle}
       onSelectSession={(sid) => {
         handleStop();
+        setChatError(null);
         setHistoryOpen(false);
         navigate(`${baseRoute}/${sid}`);
       }}
@@ -430,12 +592,17 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
       onTogglePin={(sid, pinned) => dbActions.updateTutorSession(sid, { pinned })}
       onDeleteSession={(sid) => {
         dbActions.deleteTutorSession(sid);
+        if (readLastTutorSessionId(ownerId) === sid) {
+          const remaining = mySessions.find((s) => s.id !== sid);
+          writeLastTutorSessionId(ownerId, remaining ? remaining.id : null);
+        }
         if (activeSession?.id === sid) {
           navigate(baseRoute, { replace: true });
         }
       }}
       onDeleteAllSessions={() => {
         dbActions.deleteAllTutorSessions(ownerId, role);
+        writeLastTutorSessionId(ownerId, null);
         navigate(baseRoute, { replace: true });
         showToast('Seluruh riwayat obrolan dihapus.');
       }}
@@ -542,10 +709,21 @@ export const AiChatView: React.FC<AiChatViewProps> = ({
           messages={activeMessages}
           isStreaming={isStreaming}
           streamingText={streamingText}
+          chatError={chatError ? { message: chatError.message } : null}
           sharedMessageIds={sharedMsgIds}
           onCopy={handleCopy}
           onRegenerate={handleRegenerate}
           onStopStreaming={handleStop}
+          onRetryError={
+            chatError
+              ? () => {
+                  const errCtx = chatError;
+                  void sendMessageFlow(errCtx.lastPrompt, errCtx.mode, errCtx.source, {
+                    skipSaveUserMessage: true,
+                  });
+                }
+              : undefined
+          }
           onFeedback={handleFeedback}
           onAskTeacher={role === 'siswa' ? handleAskTeacher : undefined}
           onShareWithTeacher={role === 'siswa' ? handleShareWithTeacher : undefined}

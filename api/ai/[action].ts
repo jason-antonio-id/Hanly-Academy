@@ -8,6 +8,7 @@ import speechHandler from '../_handlers/ai/speech.js';
 import titleHandler from '../_handlers/ai/title.js';
 import ttsHandler from '../_handlers/ai/tts.js';
 import visionHandler from '../_handlers/ai/vision.js';
+import pingHandler from '../_handlers/ai/ping.js';
 
 type AiHandler = (req: VercelRequest, res: VercelResponse) => Promise<void>;
 
@@ -20,6 +21,7 @@ const AI_ACTION_HANDLERS: Record<string, AiHandler> = {
   title: titleHandler,
   tts: ttsHandler,
   vision: visionHandler,
+  ping: pingHandler,
 };
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {

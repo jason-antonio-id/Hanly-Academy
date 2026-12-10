@@ -6,9 +6,11 @@ import { BRAND } from '../config/brand';
 import { useAuth } from '../context/AuthContext';
 import { createUniqueId } from '../lib/id';
 import { useMotionSafe } from '../lib/motion';
+import { toPgUuid } from '../lib/supabase/repos/shared';
 import { useConnectivity } from '../lib/sync/connectivity';
 import { useDb } from '../store/db';
 import { getLiveRepo, useLiveSession, usePresence } from '../store/live';
+import { localLiveRepo } from '../store/live/localLiveRepo';
 import { computeRemainingTimeMs, sanitizeDisplayName } from '../store/live/utils';
 import type { LivePollChoice, LiveSessionEntity } from '../store/types';
 import { showToast } from '../utils/toast';
@@ -120,11 +122,15 @@ export const SiswaLiveScreen: React.FC = () => {
       const cleaned = cleanJoinCode(routeCode);
       setJoinCode(cleaned);
       if (cleaned.length === 6) {
-        getLiveRepo()
+        const primaryRepo = getLiveRepo();
+        primaryRepo
           .findSessionByCode(cleaned)
-          .then((found) => {
-            setPreviewSession(found);
-            if (found && isGuestMode && !found.allowGuests) {
+          .catch(() => null)
+          .then(async (found) => {
+            const resolved =
+              found || (primaryRepo !== localLiveRepo ? await localLiveRepo.findSessionByCode(cleaned) : null);
+            setPreviewSession(resolved);
+            if (resolved && isGuestMode && !resolved.allowGuests) {
               setJoinError({
                 message: 'Sesi ini khusus siswa terdaftar. Silakan masuk sebagai Siswa untuk bergabung.',
                 requireLogin: true,
@@ -139,7 +145,10 @@ export const SiswaLiveScreen: React.FC = () => {
   }, [routeCode, sessionId, isGuestMode]);
 
   const quiz = useMemo(
-    () => db.quizzes.find((q) => q.id === session?.quizId) || null,
+    () =>
+      db.quizzes.find(
+        (q) => q.id === session?.quizId || (session?.quizId ? toPgUuid(q.id) === session.quizId : false)
+      ) || null,
     [db.quizzes, session?.quizId]
   );
 
@@ -176,7 +185,10 @@ export const SiswaLiveScreen: React.FC = () => {
       setJoining(true);
       try {
         const liveRepo = getLiveRepo();
-        const found = await liveRepo.findSessionByCode(cleanCode);
+        let found = await liveRepo.findSessionByCode(cleanCode).catch(() => null);
+        if (!found && liveRepo !== localLiveRepo) {
+          found = await localLiveRepo.findSessionByCode(cleanCode).catch(() => null);
+        }
         if (!found) {
           const msg = `Kode "${cleanCode}" tidak ditemukan. Periksa kembali kode 6 karakter.`;
           setJoinError({ message: msg });
@@ -199,7 +211,9 @@ export const SiswaLiveScreen: React.FC = () => {
           return showToast(msg);
         }
         if (!asGuest && found.classId && student) {
-          const cls = db.classes.find((c) => c.id === found.classId);
+          const cls = db.classes.find(
+            (c) => c.id === found.classId || (found.classId ? toPgUuid(c.id) === found.classId : false)
+          );
           if (cls && !cls.studentIds.includes(student.id)) {
             const msg = 'Anda belum terdaftar di kelas sasaran sesi Kuis Live ini.';
             setJoinError({ message: msg });
@@ -207,7 +221,8 @@ export const SiswaLiveScreen: React.FC = () => {
           }
         }
         const safeName = sanitizeDisplayName(displayName || (asGuest ? 'Tamu' : 'Siswa'));
-        const joined = await liveRepo.joinParticipant({
+        const joinRepo = found.id.startsWith('live_') ? localLiveRepo : liveRepo;
+        const joined = await joinRepo.joinParticipant({
           sessionId: found.id,
           studentId: asGuest ? undefined : student?.id,
           displayName: safeName,

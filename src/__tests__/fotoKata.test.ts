@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   acceptStudentAiNotice,
   buildStudentPseudonym,
@@ -179,6 +179,47 @@ describe('Foto Kata (AI Pengenalan Benda Mandarin)', () => {
       expect(getDbSnapshot().studentAiUsage?.[0]?.fotoKata).toBe(1);
     } finally {
       globalThis.fetch = origFetch;
+    }
+  });
+
+  it('menerima alias key (word, hanzi_text, meaning, arti) dan mencatat 300 karakter pertama saat parsing gagal', () => {
+    const aliasWordArti = parseAndValidateVisionOutput({
+      refused: false,
+      word: '咖啡',
+      pinyin: 'kāfēi',
+      arti: 'kopi',
+      confidence: 0.91,
+    });
+    expect(aliasWordArti.hanzi).toBe('咖啡');
+    expect(aliasWordArti.meaningId).toBe('kopi');
+
+    const aliasHanziTextMeaning = parseAndValidateVisionOutput({
+      refused: false,
+      hanzi_text: '电脑',
+      pinyin: 'diànnǎo',
+      meaning: 'komputer',
+      confidence: 0.92,
+    });
+    expect(aliasHanziTextMeaning.hanzi).toBe('电脑');
+    expect(aliasHanziTextMeaning.meaningId).toBe('komputer');
+
+    const aliasNestedWords = parseAndValidateVisionOutput({
+      words: [{ word: '书本', pinyin: 'shūběn', arti: 'buku' }],
+      confidence: 0.87,
+    });
+    expect(aliasNestedWords.hanzi).toBe('书本');
+    expect(aliasNestedWords.meaningId).toBe('buku');
+
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const longRaw = 'X'.repeat(380);
+      expect(() => parseAndValidateVisionOutput(longRaw)).toThrow();
+      expect(errSpy).toHaveBeenCalled();
+      const loggedArgs = errSpy.mock.calls[0]?.join(' ') || '';
+      expect(loggedArgs).toContain('X'.repeat(300));
+      expect(loggedArgs).not.toContain('X'.repeat(301));
+    } finally {
+      errSpy.mockRestore();
     }
   });
 });

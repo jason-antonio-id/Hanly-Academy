@@ -35,6 +35,90 @@ export interface UserAndGovernanceBundle {
   minAttendancePercentPatch: number | null;
 }
 
+type UserDocCollection =
+  | 'note'
+  | 'flashcard'
+  | 'settings'
+  | 'tutor_session'
+  | 'tutor_message'
+  | 'speaking_summary';
+
+interface UserDocRow {
+  id: string;
+  owner_id: string;
+  collection: UserDocCollection;
+  data: Json;
+  shared_with_teacher_id: string | null;
+  updated_at?: string;
+}
+
+function resolveUserDocId(row: { id: string }, data: Record<string, unknown>): string {
+  const originalId = typeof data.id === 'string' && data.id.trim() ? data.id.trim() : '';
+  if (!originalId) return row.id;
+  if (toPgUuid(originalId).toLowerCase() === String(row.id).toLowerCase()) {
+    return originalId;
+  }
+  console.warn(
+    `[userDocsRepo] Ketidakcocokan ID lokal terhadap UUID baris server (${String(row.id).slice(0, 8)}); menggunakan row.id.`
+  );
+  return row.id;
+}
+
+export function repairTutorLinks(
+  sessions: TutorChatSession[],
+  messages: TutorChatMessage[]
+): TutorChatMessage[] {
+  if (sessions.length === 0 || messages.length === 0) return messages;
+  const sessionIds = new Set(sessions.map((s) => s.id));
+  const sessionByPgUuid = new Map<string, string>();
+  for (const s of sessions) {
+    sessionByPgUuid.set(toPgUuid(s.id).toLowerCase(), s.id);
+  }
+  return messages.map((m) => {
+    if (sessionIds.has(m.sessionId)) return m;
+    const matchedSessionId = sessionByPgUuid.get(toPgUuid(m.sessionId).toLowerCase());
+    if (matchedSessionId && matchedSessionId !== m.sessionId) {
+      return { ...m, sessionId: matchedSessionId };
+    }
+    return m;
+  });
+}
+
+async function fetchUserDocsCollection(
+  collection: UserDocCollection,
+  maxRows: number,
+  pageSize = 1000
+): Promise<UserDocRow[]> {
+  if (!supabase) return [];
+  const collected: UserDocRow[] = [];
+
+  if (maxRows <= pageSize) {
+    const { data } = await supabase
+      .from('user_docs')
+      .select('*')
+      .eq('collection', collection)
+      .is('deleted_at', null)
+      .order('updated_at', { ascending: false })
+      .limit(maxRows);
+    return (data || []) as UserDocRow[];
+  }
+
+  for (let offset = 0; offset < maxRows; offset += pageSize) {
+    const end = Math.min(maxRows - 1, offset + pageSize - 1);
+    const { data } = await supabase
+      .from('user_docs')
+      .select('*')
+      .eq('collection', collection)
+      .is('deleted_at', null)
+      .order('updated_at', { ascending: false })
+      .range(offset, end);
+    const rows = (data || []) as UserDocRow[];
+    collected.push(...rows);
+    if (rows.length < end - offset + 1) break;
+  }
+  return collected;
+}
+
 export async function fetchUserDocsAndGovernance(
   userId: string,
   classIds: string[]
@@ -58,19 +142,24 @@ export async function fetchUserDocsAndGovernance(
   if (!supabase) return bundle;
 
   const [
-    { data: uDocs },
+    tutorSessionRows,
+    tutorMessageRows,
+    noteRows,
+    flashcardRows,
+    speakingRows,
+    settingsRows,
     { data: tNoteDocs },
     { data: consentRows },
     { data: runRows },
     { data: repRows },
     { data: certRows },
   ] = await Promise.all([
-    supabase
-      .from('user_docs')
-      .select('*')
-      .is('deleted_at', null)
-      .order('updated_at', { ascending: false })
-      .limit(500),
+    fetchUserDocsCollection('tutor_session', 300, 300),
+    fetchUserDocsCollection('tutor_message', 3000, 1000),
+    fetchUserDocsCollection('note', 500, 500),
+    fetchUserDocsCollection('flashcard', 500, 500),
+    fetchUserDocsCollection('speaking_summary', 300, 300),
+    fetchUserDocsCollection('settings', 20, 20),
     supabase
       .from('shared_docs')
       .select('*')
@@ -86,9 +175,18 @@ export async function fetchUserDocsAndGovernance(
     supabase.from('certificates').select('*').order('created_at', { ascending: false }).limit(150),
   ]);
 
-  for (const row of uDocs || []) {
+  const uDocs = [
+    ...tutorSessionRows,
+    ...tutorMessageRows,
+    ...noteRows,
+    ...flashcardRows,
+    ...speakingRows,
+    ...settingsRows,
+  ];
+
+  for (const row of uDocs) {
     const d = (row.data && typeof row.data === 'object' ? row.data : {}) as Record<string, unknown>;
-    const resolvedId = typeof d.id === 'string' && d.id.startsWith('sim-') ? d.id : row.id;
+    const resolvedId = resolveUserDocId(row, d);
     if (row.collection === 'note') {
       if (d.kind === 'teacher_note') {
         bundle.teacherNotes.push({ ...(d as unknown as TeacherNoteEntity), id: resolvedId });
@@ -126,6 +224,8 @@ export async function fetchUserDocsAndGovernance(
       }
     }
   }
+
+  bundle.tutorMessages = repairTutorLinks(bundle.tutorSessions, bundle.tutorMessages);
 
   for (const row of tNoteDocs || []) {
     const d = (row.data && typeof row.data === 'object' ? row.data : {}) as Record<string, unknown>;

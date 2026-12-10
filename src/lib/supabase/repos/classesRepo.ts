@@ -354,11 +354,19 @@ export async function upsertClassToSupabase(cls: ClassEntity, ownerId: string): 
 
 export async function softDeleteClassInSupabase(classId: string): Promise<void> {
   if (!supabase) return;
-  const { error } = await supabase
+  const { count, error } = await supabase
     .from('classes')
-    .update({ deleted_at: new Date().toISOString() })
+    .update({ deleted_at: new Date().toISOString() }, { count: 'exact' })
     .eq('id', toPgUuid(classId));
-  if (error) throw new Error(error.message);
+  if (error) {
+    if (/row-level security|permission denied|42501|policy/i.test(error.message)) {
+      throw new Error('Tidak punya izin menghapus kelas ini.');
+    }
+    throw new Error(error.message);
+  }
+  if ((count ?? 0) === 0) {
+    throw new Error('Kelas tidak ditemukan atau Anda bukan pemiliknya.');
+  }
 }
 
 export async function upsertAttendanceToSupabase(rec: AttendanceRecord): Promise<void> {

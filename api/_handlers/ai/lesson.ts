@@ -6,6 +6,7 @@ import {
   createGeminiClient,
   enforceAiQuotasAndRateLimits,
   enforcePrivacyPayload,
+  formatGeminiErrorResponse,
   generateJsonWithRetry,
   logAiRunMetadata,
   ThinkingLevel,
@@ -61,6 +62,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         sourceNotes: sanitizeFreeText(data.sourceNotes),
       });
 
+  const featureName = data.refine ? 'lesson_refine' : 'lesson_generate';
   try {
     const ai = createGeminiClient(env.geminiApiKey);
     const out = await generateJsonWithRetry({
@@ -70,11 +72,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       userPrompt,
       thinkingLevel: ThinkingLevel.MEDIUM,
       timeoutMs: 25_000,
+      feature: featureName,
     });
     const hash = crypto.createHash('sha256').update(JSON.stringify(out)).digest('hex').slice(0, 16);
     await logAiRunMetadata({
       userId: user.id,
-      feature: data.refine ? 'lesson_refine' : 'lesson_generate',
+      feature: featureName,
       scope: 'guru',
       model: env.geminiModel,
       promptVersion: SERVER_PROMPT_VERSION,
@@ -85,22 +88,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     });
     sendJson(res, 200, out);
   } catch (err) {
-    const isTimeout = err instanceof Error && err.message === 'AI_TIMEOUT';
+    const errOut = formatGeminiErrorResponse(err, {
+      feature: featureName,
+      model: env.geminiModel,
+    });
     await logAiRunMetadata({
       userId: user.id,
-      feature: data.refine ? 'lesson_refine' : 'lesson_generate',
+      feature: featureName,
       scope: 'guru',
       model: env.geminiModel,
       promptVersion: SERVER_PROMPT_VERSION,
       inputSummary: `${data.hskLevel}: ${data.topic}`,
       outputHash: 'error',
       status: 'error',
-      errorCode: isTimeout ? 'timeout' : 'model_error',
+      errorCode: errOut.code,
       durationMs: Date.now() - startedAt,
     });
-    sendJson(res, isTimeout ? 504 : 502, {
-      code: isTimeout ? 'timeout' : 'model_error',
-      message: isTimeout ? 'Waktu tunggu layanan Gemini habis.' : 'Gagal menyusun draf pelajaran dari Gemini.',
+    sendJson(res, errOut.httpStatus, {
+      code: errOut.code,
+      message: errOut.message,
     });
   }
 }

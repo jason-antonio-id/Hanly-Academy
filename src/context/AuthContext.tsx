@@ -14,6 +14,7 @@ import {
   startSupabaseSyncForUser,
   stopSupabaseSyncAndClearCache,
 } from '../lib/supabase/repos/syncBridge';
+import { clearAllPersistentDrafts } from '../hooks/usePersistentDraft';
 
 type ProfileRow = Database['public']['Tables']['profiles']['Row'];
 
@@ -359,10 +360,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async (): Promise<void> => {
+    const prevUserId = user?.id;
     if (supabase) {
       await supabase.auth.signOut().catch(() => {});
     }
     await stopSupabaseSyncAndClearCache();
+    clearAllPersistentDrafts(prevUserId);
     setUser(null);
     setNeedsOnboarding(false);
   };

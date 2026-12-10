@@ -35,7 +35,13 @@ export const Sheet: React.FC<SheetProps> = ({
   const reduced = useMotionSafe();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -45,6 +51,14 @@ export const Sheet: React.FC<SheetProps> = ({
     const focusTimer = window.setTimeout(() => {
       const panel = panelRef.current;
       if (!panel) return;
+      if (document.activeElement && panel.contains(document.activeElement)) return;
+      const bodyField = bodyRef.current?.querySelector<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [contenteditable="true"]'
+      );
+      if (bodyField) {
+        bodyField.focus();
+        return;
+      }
       const focusables = panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
       if (focusables.length > 0) {
         focusables[0].focus();
@@ -56,7 +70,7 @@ export const Sheet: React.FC<SheetProps> = ({
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab') {
@@ -99,7 +113,7 @@ export const Sheet: React.FC<SheetProps> = ({
       }
       previousFocusRef.current = null;
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (typeof document === 'undefined') return null;
 
@@ -169,7 +183,7 @@ export const Sheet: React.FC<SheetProps> = ({
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 custom-scrollbar">
+            <div ref={bodyRef} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 custom-scrollbar">
               {children}
             </div>
 

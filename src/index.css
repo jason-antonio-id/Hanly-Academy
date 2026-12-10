@@ -267,3 +267,46 @@ html[data-reduced-motion="true"] *::after {
     font-size: 16px !important;
   }
 }
+
+@keyframes hanly-typing-bounce {
+  0%, 60%, 100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+.typing-dot {
+  animation: hanly-typing-bounce 1s infinite ease-in-out;
+}
+.typing-dot-1 {
+  animation-delay: 0ms;
+}
+.typing-dot-2 {
+  animation-delay: 150ms;
+}
+.typing-dot-3 {
+  animation-delay: 300ms;
+}
+
+@keyframes hanly-cursor-blink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+.typing-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background-color: var(--color-primary);
+  animation: hanly-cursor-blink 0.9s steps(1, end) infinite;
+}

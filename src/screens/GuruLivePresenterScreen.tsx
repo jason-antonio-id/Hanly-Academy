@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Badge, Button, Card } from '../components/ui';
 import { QrCodeSvg } from '../components/live/QrCodeSvg';
+import { toPgUuid } from '../lib/supabase/repos/shared';
 import { useDb } from '../store/db';
 import { useLiveSession } from '../store/live';
 import { computeRemainingTimeMs } from '../store/live/utils';
@@ -19,7 +20,10 @@ export const GuruLivePresenterScreen: React.FC = () => {
   }, []);
 
   const quiz = useMemo(
-    () => db.quizzes.find((q) => q.id === session?.quizId) || null,
+    () =>
+      db.quizzes.find(
+        (q) => q.id === session?.quizId || (session?.quizId ? toPgUuid(q.id) === session.quizId : false)
+      ) || null,
     [db.quizzes, session?.quizId]
   );
 

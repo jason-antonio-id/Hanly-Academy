@@ -21,6 +21,13 @@ import { dbActions, useDb } from '../store/db';
 import { useMedia } from '../store/live';
 import { pickSupportedRecorderMimeType, speakChineseText, stopChineseAudio } from '../utils/chineseAudio';
 import { showToast } from '../utils/toast';
+import { usePersistentDraft } from '../hooks/usePersistentDraft';
+
+interface SpeakingCoachDraft {
+  targetText: string;
+  targetPinyin: string;
+  result: AiSpeechOutput | null;
+}
 
 const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) => {
   const [searchParams] = useSearchParams();
@@ -28,8 +35,21 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
   const media = useMedia();
   const { db } = useDb();
 
-  const [targetText, setTargetText] = useState(searchParams.get('text') || '');
-  const [targetPinyin, setTargetPinyin] = useState(searchParams.get('pinyin') || '');
+  const [draft, setDraft, { restored: draftRestored, clearDraft }] =
+    usePersistentDraft<SpeakingCoachDraft>(
+      'speaking-coach',
+      {
+        targetText: searchParams.get('text') || '',
+        targetPinyin: searchParams.get('pinyin') || '',
+        result: null,
+      },
+      { userId: ctx.studentId }
+    );
+  const { targetText, targetPinyin, result } = draft;
+  const setTargetText = (v: string) => setDraft((d) => ({ ...d, targetText: v }));
+  const setTargetPinyin = (v: string) => setDraft((d) => ({ ...d, targetPinyin: v }));
+  const setResult = (v: AiSpeechOutput | null) => setDraft((d) => ({ ...d, result: v }));
+
   const [saveAudioForTeacher, setSaveAudioForTeacher] = useState(false);
   const [permissionSheetOpen, setPermissionSheetOpen] = useState(false);
   const [micAllowed, setMicAllowed] = useState(false);
@@ -37,7 +57,6 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
   const [secondsLeft, setSecondsLeft] = useState(20);
   const [waveBars, setWaveBars] = useState<number[]>(() => Array(18).fill(14));
   const [analyzing, setAnalyzing] = useState(false);
-  const [result, setResult] = useState<AiSpeechOutput | null>(null);
   const [mobileResultOpen, setMobileResultOpen] = useState(false);
   const [requestedReview, setRequestedReview] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -76,9 +95,14 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
   useEffect(() => {
     const qText = searchParams.get('text');
     const qPin = searchParams.get('pinyin');
-    if (qText) setTargetText(qText);
-    if (qPin) setTargetPinyin(qPin);
-  }, [searchParams]);
+    if (qText || qPin) {
+      setDraft((d) => ({
+        ...d,
+        ...(qText ? { targetText: qText, result: null } : {}),
+        ...(qPin ? { targetPinyin: qPin } : {}),
+      }));
+    }
+  }, [searchParams, setDraft]);
 
   useEffect(() => {
     return () => {
@@ -383,14 +407,37 @@ const SpeakingCoachInner: React.FC<{ ctx: StudentAiContextValue }> = ({ ctx }) =
     navigate('/siswa/chat');
   };
 
+  const handleResetDraft = () => {
+    if (audioPreviewUrl) {
+      URL.revokeObjectURL(audioPreviewUrl);
+      setAudioPreviewUrl('');
+    }
+    setAudioBlob(null);
+    setErrorMsg(null);
+    setRequestedReview(false);
+    clearDraft();
+  };
+
   return (
     <div className="space-y-4 pb-20 lg:pb-6">
       <Card padding="md" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <AiBadge label="AI Speaking Coach · Latihan" variant="subtle" />
-          <Button size="sm" variant="secondary" icon="volume_up" onClick={speakModel}>
-            Dengar Contoh
-          </Button>
+          <div className="flex items-center gap-2">
+            <AiBadge label="AI Speaking Coach · Latihan" variant="subtle" />
+            {draftRestored && (targetText || result) && (
+              <span className="text-xs text-ink-muted">Tersimpan otomatis</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {(targetText || result) && (
+              <Button size="sm" variant="ghost" icon="refresh" onClick={handleResetDraft}>
+                Mulai Baru
+              </Button>
+            )}
+            <Button size="sm" variant="secondary" icon="volume_up" onClick={speakModel}>
+              Dengar Contoh
+            </Button>
+          </div>
         </div>
 
         <SpeakingTargetPickerFields

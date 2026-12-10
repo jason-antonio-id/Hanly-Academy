@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { requireAuthUser } from '../../_lib/auth.js';
-import { checkAiKillSwitch, createGeminiClient, ThinkingLevel } from '../../_lib/gemini.js';
+import { checkAiKillSwitch, createGeminiClient, formatGeminiErrorResponse, ThinkingLevel } from '../../_lib/gemini.js';
 import { getJsonBody, methodNotAllowed, sendJson } from '../../_lib/http.js';
 import { TITLE_SYSTEM_PROMPT } from '../../_lib/prompts.js';
 import { evaluateXiaoBaoText, OFF_TOPIC_SESSION_TITLE } from '../../_lib/xiaoBaoGuard.js';
@@ -56,8 +56,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     const response = await Promise.race([work, timeoutPromise]);
     const clean = (response.text || '').replace(/["'*#]/g, '').trim();
     sendJson(res, 200, { title: clean ? clean.split(/\s+/).slice(0, 6).join(' ') : fallback });
-  } catch {
-    sendJson(res, 200, { title: fallback || 'Obrolan Baru' });
+  } catch (err) {
+    const errOut = formatGeminiErrorResponse(err, {
+      feature: 'chat_title',
+      model: env.geminiModelLite,
+    });
+    sendJson(res, errOut.httpStatus, {
+      code: errOut.code,
+      message: errOut.message,
+    });
   } finally {
     if (timer) clearTimeout(timer);
   }

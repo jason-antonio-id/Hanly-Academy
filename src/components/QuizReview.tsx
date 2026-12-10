@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AttemptEntity,
@@ -32,6 +32,15 @@ import {
   isQuestionKeyReady,
   resolveReviewQuestions,
 } from './quiz/quizReviewHelpers';
+import { usePersistentDraft } from '../hooks/usePersistentDraft';
+
+interface TeacherGradeDraft {
+  feedbackInput: string;
+  draftScore: number;
+  draftPercentage: number;
+  draftOverrides: Record<number, QuestionGradeOverride>;
+  adjustmentReason: string;
+}
 
 interface QuizReviewProps {
   quiz: QuizEntity;
@@ -56,29 +65,34 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
   const teacherRole = db.teacherProfile?.titleRole || 'Pengajar Mandarin';
   const [filterMode, setFilterMode] = useState<'semua' | 'benar' | 'salah' | 'ragu'>('semua');
   const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
-  const [feedbackInput, setFeedbackInput] = useState(attempt.feedback || '');
-  const [draftScore, setDraftScore] = useState(attempt.score);
-  const [draftPercentage, setDraftPercentage] = useState(attempt.percentage);
-  const [draftOverrides, setDraftOverrides] = useState<Record<number, QuestionGradeOverride>>(
-    attempt.questionOverrides || {}
-  );
-  const [adjustmentReason, setAdjustmentReason] = useState(attempt.manualAdjustment?.reason || '');
-  const [saveFlashcardType, setSaveFlashcardType] = useState<FlashcardType | null>(null);
+  const teacherId = db.teacherProfile?.id || 'guru';
+  const [gradeDraft, setGradeDraft, { clearDraft: clearGradeDraft }] =
+    usePersistentDraft<TeacherGradeDraft | null>(
+      `quiz-grade:${attempt.id}`,
+      null,
+      { userId: teacherId, enabled: userRole === 'guru' }
+    );
 
-  useEffect(() => {
-    setFeedbackInput(attempt.feedback || '');
-    setDraftScore(attempt.score);
-    setDraftPercentage(attempt.percentage);
-    setDraftOverrides(attempt.questionOverrides || {});
-    setAdjustmentReason(attempt.manualAdjustment?.reason || '');
-  }, [
-    attempt.id,
-    attempt.feedback,
-    attempt.score,
-    attempt.percentage,
-    attempt.questionOverrides,
-    attempt.manualAdjustment,
-  ]);
+  const feedbackInput = gradeDraft?.feedbackInput ?? attempt.feedback ?? '';
+  const draftScore = gradeDraft?.draftScore ?? attempt.score;
+  const draftPercentage = gradeDraft?.draftPercentage ?? attempt.percentage;
+  const draftOverrides = gradeDraft?.draftOverrides ?? attempt.questionOverrides ?? {};
+  const adjustmentReason = gradeDraft?.adjustmentReason ?? attempt.manualAdjustment?.reason ?? '';
+
+  const updateGradeDraft = (patch: Partial<TeacherGradeDraft>) => {
+    setGradeDraft((prev) => ({
+      feedbackInput: prev?.feedbackInput ?? attempt.feedback ?? '',
+      draftScore: prev?.draftScore ?? attempt.score,
+      draftPercentage: prev?.draftPercentage ?? attempt.percentage,
+      draftOverrides: prev?.draftOverrides ?? attempt.questionOverrides ?? {},
+      adjustmentReason: prev?.adjustmentReason ?? attempt.manualAdjustment?.reason ?? '',
+      ...patch,
+    }));
+  };
+
+  const setFeedbackInput = (v: string) => updateGradeDraft({ feedbackInput: v });
+  const setAdjustmentReason = (v: string) => updateGradeDraft({ adjustmentReason: v });
+  const [saveFlashcardType, setSaveFlashcardType] = useState<FlashcardType | null>(null);
 
   const visibility =
     userRole === 'guru'
@@ -147,13 +161,17 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
     Boolean(adjustmentReason.trim());
 
   const handlePercentageEdit = (nextPct: number) => {
-    setDraftPercentage(nextPct);
-    setDraftScore(Math.round((nextPct / 100) * maxPoints));
+    updateGradeDraft({
+      draftPercentage: nextPct,
+      draftScore: Math.round((nextPct / 100) * maxPoints),
+    });
   };
 
   const handleScoreEdit = (nextScore: number) => {
-    setDraftScore(nextScore);
-    setDraftPercentage(maxPoints > 0 ? Math.min(100, Math.round((nextScore / maxPoints) * 100)) : 0);
+    updateGradeDraft({
+      draftScore: nextScore,
+      draftPercentage: maxPoints > 0 ? Math.min(100, Math.round((nextScore / maxPoints) * 100)) : 0,
+    });
   };
 
   const handleToggleQuestionOverride = (qIdx: number) => {
@@ -166,17 +184,16 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
     } else {
       nextMap[qIdx] = { isCorrect: nextCorrect };
     }
-    setDraftOverrides(nextMap);
     const recalc = computeQuizScore({ questions }, attempt.answers || {}, nextMap);
-    setDraftScore(recalc.score);
-    setDraftPercentage(recalc.percentage);
+    updateGradeDraft({
+      draftOverrides: nextMap,
+      draftScore: recalc.score,
+      draftPercentage: recalc.percentage,
+    });
   };
 
   const handleResetDraftToAuto = () => {
-    setDraftOverrides({});
-    setDraftScore(autoResult.score);
-    setDraftPercentage(autoResult.percentage);
-    setAdjustmentReason('');
+    clearGradeDraft();
     showToast('Nilai draf dikembalikan ke hitungan otomatis sistem.');
   };
 
@@ -199,6 +216,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
       },
       releaseToStudent
     );
+    clearGradeDraft();
   };
 
   const handlePlayAudio = (ttsText: string) => {

@@ -11,14 +11,18 @@ export type TombstoneCollection =
   | 'questionBank'
   | 'notification'
   | 'flashcard'
-  | 'note';
+  | 'note'
+  | 'tutorSession'
+  | 'tutorMessage';
 
 export type TombstoneCollectionInput =
   | TombstoneCollection
   | 'lesson_plan'
   | 'question_bank'
   | 'student_note'
-  | 'teacher_note';
+  | 'teacher_note'
+  | 'tutor_session'
+  | 'tutor_message';
 
 const SIM_PREFIX = 'sim-';
 const DELETED_CLASS_STORAGE_PREFIX = 'hanly_deleted_classes_v1_';
@@ -35,6 +39,8 @@ export function normalizeTombstoneCollection(col: TombstoneCollectionInput): Tom
   if (col === 'lesson_plan') return 'lessonPlan';
   if (col === 'question_bank') return 'questionBank';
   if (col === 'student_note' || col === 'teacher_note') return 'note';
+  if (col === 'tutor_session') return 'tutorSession';
+  if (col === 'tutor_message') return 'tutorMessage';
   return col;
 }
 
@@ -531,6 +537,99 @@ export function mergePreservingSimulationCollection<T extends { id: string }>(
   return preservedSim.length > 0 ? [...base, ...preservedSim] : base;
 }
 
+const LOCAL_PENDING_WINDOW_MS = 120_000;
+
+function parseTimestampMs(val: unknown): number {
+  if (typeof val !== 'string' || !val.trim()) return 0;
+  const iso = val.includes(' ') && !val.includes('T') ? val.replace(' ', 'T') : val;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function getItemTimestampMs(item: { createdAt?: string; updatedAt?: string }): number {
+  return Math.max(parseTimestampMs(item.updatedAt), parseTimestampMs(item.createdAt));
+}
+
+export function mergeLocalPending<
+  T extends { id: string; createdAt?: string; updatedAt?: string },
+>(
+  remoteItems: T[] | undefined,
+  localItems: T[] | undefined,
+  pendingIds?: Set<string> | string[],
+  options?: {
+    tombstoneCollection?: TombstoneCollectionInput;
+    userId?: string;
+    nowMs?: number;
+    recentWindowMs?: number;
+  }
+): T[] {
+  const nowMs = options?.nowMs ?? Date.now();
+  const recentWindowMs = options?.recentWindowMs ?? LOCAL_PENDING_WINDOW_MS;
+  const tombCol = options?.tombstoneCollection;
+  const userId = options?.userId || '';
+  const tombstonedSet = tombCol ? getActiveTombstonedIds(tombCol, userId) : new Set<string>();
+
+  const pendingSet = new Set<string>();
+  if (pendingIds) {
+    for (const pid of pendingIds) {
+      if (!pid) continue;
+      pendingSet.add(pid);
+      pendingSet.add(toPgUuid(pid));
+    }
+  }
+
+  const isBlocked = (item: T): boolean => {
+    if (isLegacyMarketSimItem(item)) return true;
+    return tombstonedSet.has(item.id) || tombstonedSet.has(toPgUuid(item.id));
+  };
+
+  const isPendingId = (id: string): boolean =>
+    pendingSet.has(id) || pendingSet.has(toPgUuid(id));
+
+  const cleanRemote = (remoteItems || []).filter((item) => !isBlocked(item));
+  const localByKey = new Map<string, T>();
+  for (const item of localItems || []) {
+    if (isBlocked(item)) continue;
+    localByKey.set(item.id, item);
+    localByKey.set(toPgUuid(item.id), item);
+  }
+
+  const seenRemoteKeys = new Set<string>();
+  const merged: T[] = cleanRemote.map((remoteItem) => {
+    seenRemoteKeys.add(remoteItem.id);
+    seenRemoteKeys.add(toPgUuid(remoteItem.id));
+
+    const localMatch = localByKey.get(remoteItem.id) || localByKey.get(toPgUuid(remoteItem.id));
+    if (!localMatch) return remoteItem;
+
+    if (isPendingId(localMatch.id)) {
+      return localMatch;
+    }
+    const localTs = getItemTimestampMs(localMatch);
+    const remoteTs = getItemTimestampMs(remoteItem);
+    if (localTs > 0 && localTs > remoteTs) {
+      return localMatch;
+    }
+    return remoteItem;
+  });
+
+  for (const localItem of localItems || []) {
+    if (isBlocked(localItem)) continue;
+    if (seenRemoteKeys.has(localItem.id) || seenRemoteKeys.has(toPgUuid(localItem.id))) {
+      continue;
+    }
+    const createdMs = parseTimestampMs(localItem.createdAt) || parseTimestampMs(localItem.updatedAt);
+    const isRecent = createdMs > 0 && nowMs - createdMs < recentWindowMs;
+    if (isPendingId(localItem.id) || isRecent) {
+      seenRemoteKeys.add(localItem.id);
+      seenRemoteKeys.add(toPgUuid(localItem.id));
+      merged.push(localItem);
+    }
+  }
+
+  return merged;
+}
+
 export function mergeSimulationDataOnHydrate(
   current: HanlyDatabase,
   nextDb: HanlyDatabase,
@@ -576,12 +675,16 @@ export function mergeSimulationDataOnHydrate(
     tutorSessions: mergePreservingSimulationCollection(
       nextDb.tutorSessions,
       current.tutorSessions,
-      cleared
+      cleared,
+      'tutorSession',
+      userId
     ),
     tutorMessages: mergePreservingSimulationCollection(
       nextDb.tutorMessages,
       current.tutorMessages,
-      cleared
+      cleared,
+      'tutorMessage',
+      userId
     ),
     tutorShares: (cleared
       ? mergedTutorShares.filter((s) => !s.id.startsWith(SIM_PREFIX))

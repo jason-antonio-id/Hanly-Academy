@@ -28,6 +28,7 @@ import {
   clearOutboxStore,
   enqueueOutboxOrdered,
   readOrderedOutbox,
+  readOutboxMirrorSync,
   removeDispatchedOutboxItems,
   setOutboxRetryState,
   type OutboxMutationItem,
@@ -35,6 +36,7 @@ import {
 import { registerSyncBridgeHooks, setSyncStatus, withApplyingRemoteSync } from '../../sync/status';
 import { nowDateTimeStr } from '../../../lib/date';
 import { emitChatToast, showToast } from '../../../utils/toast';
+import { clearAllPersistentDrafts } from '../../../hooks/usePersistentDraft';
 import {
   clearPerUserCache,
   isOnlineNow,
@@ -59,7 +61,11 @@ import {
   fetchQuizzesAndAttempts,
   softDeleteQuizInSupabase,
 } from './quizzesRepo';
-import { fetchUserDocsAndGovernance, softDeleteUserDocInSupabase } from './userDocsRepo';
+import {
+  fetchUserDocsAndGovernance,
+  repairTutorLinks,
+  softDeleteUserDocInSupabase,
+} from './userDocsRepo';
 import {
   deleteAllGuruCommsInSupabase,
   fetchChatThreadsAndMessages,
@@ -76,6 +82,7 @@ import {
   isTombstoned,
   markSimulationCleared,
   markTombstone,
+  mergeLocalPending,
   mergePreservingSimulationCollection,
   mergeSimulationDataOnHydrate,
   pruneConfirmedTombstones,
@@ -181,6 +188,8 @@ function mapOutboxCollectionToTombstone(collection: string): TombstoneCollection
     case 'flashcard':
     case 'student_note':
     case 'teacher_note':
+    case 'tutor_session':
+    case 'tutor_message':
       return collection;
     default:
       return null;
@@ -197,6 +206,16 @@ function isPermanentDeleteError(err: unknown): boolean {
     return false;
   }
   return true;
+}
+
+export function formatDeleteErrorReason(err: unknown): string {
+  const raw = (err instanceof Error ? err.message : String(err || '')).trim();
+  if (!raw) return 'ditolak oleh server';
+  if (/row-level security|permission denied|42501|policy|unauthorized|forbidden/i.test(raw)) {
+    return 'tidak punya izin';
+  }
+  const lowered = raw.charAt(0).toLowerCase() + raw.slice(1);
+  return lowered.replace(/\.+$/, '').slice(0, 90);
 }
 
 function restoreDeletedItemToDb(item: OutboxMutationItem, userId: string): void {
@@ -278,7 +297,8 @@ function restoreDeletedItemToDb(item: OutboxMutationItem, userId: string): void 
 export function applyHydrateSnapshotWithTombstones(
   current: HanlyDatabase,
   rawNextDb: HanlyDatabase,
-  userId: string
+  userId: string,
+  pendingIds?: Set<string> | string[]
 ): {
   nextDb: HanlyDatabase;
   resurrected: {
@@ -339,6 +359,16 @@ export function applyHydrateSnapshotWithTombstones(
     (rawNextDb.teacherNotes || []).filter((x) => !isLegacyMarketSimItem(x)),
     userId
   );
+  const tSessRes = filterTombstonedCollection(
+    'tutorSession',
+    (rawNextDb.tutorSessions || []).filter((x) => !isLegacyMarketSimItem(x)),
+    userId
+  );
+  const tMsgRes = filterTombstonedCollection(
+    'tutorMessage',
+    (rawNextDb.tutorMessages || []).filter((x) => !isLegacyMarketSimItem(x)),
+    userId
+  );
 
   // Confirm-based tombstone pruning ONLY when the server has stopped returning those IDs
   pruneConfirmedTombstones('class', (rawNextDb.classes || []).map((x) => x.id), userId);
@@ -355,6 +385,15 @@ export function applyHydrateSnapshotWithTombstones(
     [...(rawNextDb.studentNotes || []), ...(rawNextDb.teacherNotes || [])].map((x) => x.id),
     userId
   );
+  pruneConfirmedTombstones('tutorSession', (rawNextDb.tutorSessions || []).map((x) => x.id), userId);
+  pruneConfirmedTombstones('tutorMessage', (rawNextDb.tutorMessages || []).map((x) => x.id), userId);
+
+  const resolvedPendingIds =
+    pendingIds !== undefined
+      ? pendingIds
+      : readOutboxMirrorSync()
+          .filter((item) => !item.deleted)
+          .map((item) => item.id);
 
   const currentAttemptById = new Map((current.attempts || []).map((a) => [a.id, a]));
   const quizById = new Map((rawNextDb.quizzes || []).map((q) => [q.id, q]));
@@ -367,6 +406,37 @@ export function applyHydrateSnapshotWithTombstones(
     return { ...att, revealedKeys: prev.revealedKeys };
   });
 
+  const mergedTutorSessions = mergeLocalPending(
+    tSessRes.kept,
+    current.tutorSessions,
+    resolvedPendingIds,
+    { tombstoneCollection: 'tutorSession', userId }
+  );
+  const mergedTutorMessages = mergeLocalPending(
+    tMsgRes.kept,
+    current.tutorMessages,
+    resolvedPendingIds,
+    { tombstoneCollection: 'tutorMessage', userId }
+  );
+  const mergedFlashcards = mergeLocalPending(
+    fcRes.kept,
+    current.flashcards,
+    resolvedPendingIds,
+    { tombstoneCollection: 'flashcard', userId }
+  );
+  const mergedStudentNotes = mergeLocalPending(
+    sNotesRes.kept,
+    current.studentNotes,
+    resolvedPendingIds,
+    { tombstoneCollection: 'note', userId }
+  );
+  const mergedTeacherNotes = mergeLocalPending(
+    tNotesRes.kept,
+    current.teacherNotes,
+    resolvedPendingIds,
+    { tombstoneCollection: 'note', userId }
+  );
+
   const filteredNext: HanlyDatabase = stripLegacyMarketSimData({
     ...rawNextDb,
     attempts: mergedAttempts,
@@ -378,14 +448,21 @@ export function applyHydrateSnapshotWithTombstones(
     lessonPlans: lessonsRes.kept,
     questionBank: qbRes.kept,
     notifications: notifsRes.kept,
-    flashcards: fcRes.kept,
-    studentNotes: sNotesRes.kept,
-    teacherNotes: tNotesRes.kept,
+    flashcards: mergedFlashcards,
+    studentNotes: mergedStudentNotes,
+    teacherNotes: mergedTeacherNotes,
+    tutorSessions: mergedTutorSessions,
+    tutorMessages: repairTutorLinks(mergedTutorSessions, mergedTutorMessages),
   });
 
   const merged = mergeSimulationDataOnHydrate(current, filteredNext, userId);
+  const repairedDb: HanlyDatabase = {
+    ...merged,
+    tutorMessages: repairTutorLinks(merged.tutorSessions || [], merged.tutorMessages || []),
+  };
+
   return {
-    nextDb: stripLegacyMarketSimData(merged),
+    nextDb: stripLegacyMarketSimData(repairedDb),
     resurrected: {
       classes: classesRes.resurrected,
       sharedDocIds: [
@@ -400,6 +477,8 @@ export function applyHydrateSnapshotWithTombstones(
       userDocIds: [
         ...fcRes.resurrected.map((x) => x.id),
         ...sNotesRes.resurrected.map((x) => x.id),
+        ...tSessRes.resurrected.map((x) => x.id),
+        ...tMsgRes.resurrected.map((x) => x.id),
       ],
     },
   };
@@ -866,7 +945,7 @@ export async function flushOutboxNow(): Promise<void> {
         } catch (err) {
           if (item.deleted && isPermanentDeleteError(err)) {
             restoreDeletedItemToDb(item, activeUser.id);
-            showToast('Gagal menghapus, coba lagi');
+            showToast(`Gagal menghapus: ${formatDeleteErrorReason(err)}`);
             if (item.seq !== undefined) {
               dispatchedSeqs.push(item.seq);
             }
@@ -1039,6 +1118,7 @@ export async function stopSupabaseSyncAndClearCache(): Promise<void> {
     retryTimer = null;
   }
   await clearOutboxStore();
+  clearAllPersistentDrafts(prevUserId);
   if (prevUserId) {
     await clearPerUserCache(prevUserId);
   }

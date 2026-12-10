@@ -6,6 +6,7 @@ import {
   createGeminiClient,
   enforceAiQuotasAndRateLimits,
   enforcePrivacyPayload,
+  formatGeminiErrorResponse,
   generateJsonWithRetry,
   logAiRunMetadata,
   ThinkingLevel,
@@ -72,6 +73,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       userPrompt,
       thinkingLevel: ThinkingLevel.MEDIUM,
       timeoutMs: 25_000,
+      feature: 'question_generate',
     });
     const hash = crypto.createHash('sha256').update(JSON.stringify(out)).digest('hex').slice(0, 16);
     await logAiRunMetadata({
@@ -87,7 +89,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     });
     sendJson(res, 200, out);
   } catch (err) {
-    const isTimeout = err instanceof Error && err.message === 'AI_TIMEOUT';
+    const errOut = formatGeminiErrorResponse(err, {
+      feature: 'question_generate',
+      model: env.geminiModel,
+    });
     await logAiRunMetadata({
       userId: user.id,
       feature: 'question_generate',
@@ -97,12 +102,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       inputSummary: `${data.count} soal ${data.hskLevel}: ${data.topic}`,
       outputHash: 'error',
       status: 'error',
-      errorCode: isTimeout ? 'timeout' : 'model_error',
+      errorCode: errOut.code,
       durationMs: Date.now() - startedAt,
     });
-    sendJson(res, isTimeout ? 504 : 502, {
-      code: isTimeout ? 'timeout' : 'model_error',
-      message: isTimeout ? 'Waktu tunggu Gemini habis.' : 'Gagal membuat draf soal dari Gemini.',
+    sendJson(res, errOut.httpStatus, {
+      code: errOut.code,
+      message: errOut.message,
     });
   }
 }

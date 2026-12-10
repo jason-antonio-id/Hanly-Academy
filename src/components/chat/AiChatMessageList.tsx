@@ -11,16 +11,22 @@ import {
   toLocalCalendarKey,
 } from './aiChatUtils';
 
+export interface ChatErrorState {
+  message: string;
+}
+
 interface AiChatMessageListProps {
   sessionId?: string;
   role: 'siswa' | 'guru';
   messages: TutorChatMessage[];
   isStreaming: boolean;
   streamingText: string;
+  chatError?: ChatErrorState | null;
   sharedMessageIds: Set<string>;
   onCopy: (text: string) => void;
   onRegenerate: (assistantMsg: TutorChatMessage) => void;
   onStopStreaming: () => void;
+  onRetryError?: () => void;
   onFeedback: (msg: TutorChatMessage, vote: 'up' | 'down') => void;
   onAskTeacher?: (msg: TutorChatMessage) => void;
   onShareWithTeacher?: (msg: TutorChatMessage) => void;
@@ -43,15 +49,25 @@ function renderInlineBold(text: string): React.ReactNode[] {
   });
 }
 
-const SafeRichMessageBody: React.FC<{ text: string }> = ({ text }) => {
+const SafeRichMessageBody: React.FC<{ text: string; showCursor?: boolean }> = ({
+  text,
+  showCursor = false,
+}) => {
   const blocks = useMemo(() => parseMarkdownLiteBlocks(text), [text]);
+  const cursorNode = showCursor ? (
+    <span className="typing-cursor" data-testid="typing-cursor" aria-hidden="true" />
+  ) : null;
+
   return (
     <div className="space-y-2 text-sm text-ink leading-relaxed break-words">
+      {blocks.length === 0 && cursorNode && <p>{cursorNode}</p>}
       {blocks.map((b, idx) => {
+        const isLast = idx === blocks.length - 1;
         if (b.type === 'heading') {
           return (
             <h4 key={idx} className="text-sm font-semibold text-ink pt-1">
               {renderInlineBold(b.text)}
+              {isLast && cursorNode}
             </h4>
           );
         }
@@ -62,7 +78,10 @@ const SafeRichMessageBody: React.FC<{ text: string }> = ({ text }) => {
                 <span className="font-chinese text-base font-semibold text-ink">{b.hanzi}</span>
                 <span className="text-xs font-medium text-primary">{b.pinyin}</span>
               </div>
-              <p className="text-xs text-ink-muted">{b.meaning}</p>
+              <p className="text-xs text-ink-muted">
+                {b.meaning}
+                {isLast && cursorNode}
+              </p>
             </div>
           );
         }
@@ -70,11 +89,19 @@ const SafeRichMessageBody: React.FC<{ text: string }> = ({ text }) => {
           return (
             <div key={idx} className="flex items-start gap-2 pl-1">
               <span className="text-primary font-semibold text-xs mt-1">•</span>
-              <p className="flex-1 min-w-0">{renderInlineBold(b.text)}</p>
+              <p className="flex-1 min-w-0">
+                {renderInlineBold(b.text)}
+                {isLast && cursorNode}
+              </p>
             </div>
           );
         }
-        return <p key={idx}>{renderInlineBold(b.text)}</p>;
+        return (
+          <p key={idx}>
+            {renderInlineBold(b.text)}
+            {isLast && cursorNode}
+          </p>
+        );
       })}
     </div>
   );
@@ -86,10 +113,12 @@ export const AiChatMessageList: React.FC<AiChatMessageListProps> = ({
   messages,
   isStreaming,
   streamingText,
+  chatError = null,
   sharedMessageIds,
   onCopy,
   onRegenerate,
   onStopStreaming,
+  onRetryError,
   onFeedback,
   onAskTeacher,
   onShareWithTeacher,
@@ -149,10 +178,10 @@ export const AiChatMessageList: React.FC<AiChatMessageListProps> = ({
       return;
     }
 
-    if (isStreaming && nearBottomRef.current) {
+    if ((isStreaming || chatError) && nearBottomRef.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [messages.length, isStreaming, streamingText]);
+  }, [messages.length, isStreaming, streamingText, chatError]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -218,7 +247,7 @@ export const AiChatMessageList: React.FC<AiChatMessageListProps> = ({
           </div>
         )}
 
-        {visible.length === 0 && !isStreaming && (
+        {visible.length === 0 && !isStreaming && !chatError && (
           <div className="max-w-xl mx-auto my-6 p-5 rounded-xl bg-surface border border-line space-y-3 text-center">
             <div className="flex justify-center">
               {role === 'siswa' ? (
@@ -430,7 +459,10 @@ export const AiChatMessageList: React.FC<AiChatMessageListProps> = ({
         })}
 
         {isStreaming && (
-          <div className="max-w-[96%] sm:max-w-[85%] p-4 rounded-xl bg-surface border border-primary-border space-y-3">
+          <div
+            data-testid="ai-streaming-bubble"
+            className="max-w-[96%] sm:max-w-[85%] p-4 rounded-xl bg-surface border border-primary-border space-y-3"
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 {role === 'siswa' ? (
@@ -439,18 +471,56 @@ export const AiChatMessageList: React.FC<AiChatMessageListProps> = ({
                   <span className="material-symbols-outlined text-[18px] text-primary">auto_awesome</span>
                 )}
                 <span className="text-xs font-semibold text-ink">
-                  {role === 'siswa' ? 'Xiao Bao sedang menulis...' : 'Asisten Guru sedang menulis...'}
+                  {role === 'siswa' ? 'Xiao Bao' : 'Asisten Guru'}
                 </span>
+                <Badge tone="neutral">Dibantu AI</Badge>
               </div>
               <Button size="sm" variant="secondary" icon="stop_circle" onClick={onStopStreaming}>
                 Hentikan
               </Button>
             </div>
             {streamingText ? (
-              <SafeRichMessageBody text={streamingText} />
+              <SafeRichMessageBody text={streamingText} showCursor />
             ) : (
-              <p className="text-xs text-ink-muted">Menghubungkan ke Gemini AI...</p>
+              <div className="flex items-center gap-2.5 py-1" data-testid="ai-typing-indicator">
+                <span className="inline-flex items-center gap-1" aria-hidden="true">
+                  <span className="w-1.5 h-1.5 rounded-full bg-primary typing-dot typing-dot-1" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-primary typing-dot typing-dot-2" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-primary typing-dot typing-dot-3" />
+                </span>
+                <span className="text-xs text-ink-muted">
+                  {role === 'siswa' ? 'Xiao Bao sedang mengetik...' : 'Asisten sedang mengetik...'}
+                </span>
+              </div>
             )}
+          </div>
+        )}
+
+        {chatError && !isStreaming && (
+          <div
+            role="alert"
+            data-testid="ai-chat-error-bubble"
+            className="max-w-[96%] sm:max-w-[85%] p-4 rounded-xl bg-danger-soft border border-danger-border space-y-2.5"
+          >
+            <div className="flex items-start gap-2.5">
+              {role === 'siswa' ? (
+                <XiaoBaoAvatar size={22} />
+              ) : (
+                <span className="material-symbols-outlined text-[18px] text-danger shrink-0 mt-0.5">
+                  error
+                </span>
+              )}
+              <div className="flex-1 min-w-0 space-y-2">
+                <p className="text-sm text-ink leading-relaxed">
+                  {role === 'siswa' ? 'Xiao Bao' : 'Asisten'} belum bisa menjawab: {chatError.message}
+                </p>
+                {onRetryError && (
+                  <Button size="sm" variant="secondary" icon="refresh" onClick={onRetryError}>
+                    Coba lagi
+                  </Button>
+                )}
+              </div>
+            </div>
           </div>
         )}
       </div>

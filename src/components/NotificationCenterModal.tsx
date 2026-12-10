@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence, useMotionSafe } from '../lib/motion';
@@ -15,6 +15,9 @@ interface NotificationCenterModalProps {
   userId?: string;
   onClose: () => void;
 }
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const TYPE_ICONS: Record<string, string> = {
   agenda: 'event',
@@ -61,19 +64,59 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   const [previewFile, setPreviewFile] = useState<FileAttachment | null>(null);
   const [isMobileDetailOpen, setIsMobileDetailOpen] = useState(false);
 
+  const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
   useEffect(() => {
     if (!isOpen) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const focusTimer = window.setTimeout(() => {
+      const panel = panelRef.current;
+      if (!panel) return;
+      if (document.activeElement && panel.contains(document.activeElement)) return;
+      const bodyField = bodyRef.current?.querySelector<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [contenteditable="true"]'
+      );
+      if (bodyField) {
+        bodyField.focus();
+        return;
+      }
+      const focusables = panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+      if (focusables.length > 0) {
+        focusables[0].focus();
+      } else {
+        panel.focus();
+      }
+    }, 10);
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     const origOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
+      window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = origOverflow;
+      const prev = previousFocusRef.current;
+      if (prev && prev.isConnected && typeof prev.focus === 'function') {
+        prev.focus();
+      }
+      previousFocusRef.current = null;
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   const filtered = useMemo(() => {
     return notifications.filter((n) => {
@@ -129,11 +172,15 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
             />
 
             <motion.div
+              ref={panelRef}
+              role="dialog"
+              aria-modal="true"
+              tabIndex={-1}
               initial={{ opacity: 0, y: reduced ? 0 : 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: reduced ? 0 : 12 }}
               transition={{ duration: reduced ? 0.01 : 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="relative z-10 bg-canvas lg:bg-surface rounded-none lg:rounded-sheet lg:border lg:border-line shadow-float w-full max-w-5xl h-dvh lg:h-[85dvh] flex flex-col overflow-hidden"
+              className="relative z-10 bg-canvas lg:bg-surface rounded-none lg:rounded-sheet lg:border lg:border-line shadow-float w-full max-w-5xl h-dvh lg:h-[85dvh] flex flex-col overflow-hidden focus:outline-none"
             >
               {/* Mobile Top Header */}
               <div className="lg:hidden shrink-0 bg-primary pt-safe px-4 pt-3 pb-7 text-white">
@@ -241,7 +288,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
               </div>
 
               {/* Master-Detail Body */}
-              <div className="flex-1 flex overflow-hidden -mt-4 lg:mt-0 rounded-t-sheet lg:rounded-none bg-surface">
+              <div ref={bodyRef} className="flex-1 flex overflow-hidden -mt-4 lg:mt-0 rounded-t-sheet lg:rounded-none bg-surface">
                 <div
                   className={`w-full lg:w-[380px] shrink-0 lg:border-r lg:border-line flex flex-col bg-surface overflow-hidden ${
                     isMobileDetailOpen ? 'hidden lg:flex' : 'flex'

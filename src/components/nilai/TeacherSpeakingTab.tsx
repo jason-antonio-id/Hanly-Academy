@@ -3,6 +3,7 @@ import { Badge, Button, Card, EmptyState, Textarea } from '../ui';
 import { dbActions, useDb } from '../../store/db';
 import { useMedia } from '../../store/live';
 import { showToast } from '../../utils/toast';
+import { usePersistentDraft } from '../../hooks/usePersistentDraft';
 
 interface TeacherSpeakingTabProps {
   classId: string;
@@ -11,7 +12,12 @@ interface TeacherSpeakingTabProps {
 export const TeacherSpeakingTab: React.FC<TeacherSpeakingTabProps> = ({ classId }) => {
   const { db } = useDb();
   const media = useMedia();
-  const [commentMap, setCommentMap] = useState<Record<string, string>>({});
+  const teacherId = db.teacherProfile?.id || 'guru';
+  const [commentMap, setCommentMap, { clearDraft }] = usePersistentDraft<Record<string, string>>(
+    'teacher-speaking-comments',
+    {},
+    { userId: teacherId }
+  );
   const [playingId, setPlayingId] = useState<string | null>(null);
 
   const records = useMemo(() => {
@@ -138,6 +144,14 @@ export const TeacherSpeakingTab: React.FC<TeacherSpeakingTabProps> = ({ classId 
                     size="sm"
                     onClick={() => {
                       dbActions.updateSpeakingTeacherComment(rec.id, draftComment);
+                      setCommentMap((m) => {
+                        const next = { ...m };
+                        delete next[rec.id];
+                        if (Object.keys(next).length === 0) {
+                          clearDraft({ keepValue: true });
+                        }
+                        return next;
+                      });
                       showToast('Catatan ucapan guru disimpan.');
                     }}
                   >

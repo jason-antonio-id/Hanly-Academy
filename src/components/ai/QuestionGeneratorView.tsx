@@ -32,6 +32,7 @@ import {
 } from '../../services/ai';
 import { nowDateTimeStr } from '../../lib/date';
 import { QuestionReviewCard } from './QuestionReviewCard';
+import { usePersistentDraft } from '../../hooks/usePersistentDraft';
 
 interface QuestionGeneratorViewProps {
   lessons: LessonPlanEntity[];
@@ -52,6 +53,23 @@ interface QuestionGeneratorViewProps {
   }) => void;
 }
 
+interface QuestionGenDraft {
+  selectedLessonId: string;
+  topic: string;
+  sourceText: string;
+  hskLevel: string;
+  educationLevel: EducationLevel;
+  count: number;
+  sections: ('Mendengar' | 'Membaca' | 'Menulis')[];
+  allowedKinds: QuestionKind[];
+  easyPct: number;
+  mediumPct: number;
+  includePinyin: boolean;
+  includeExplanation: boolean;
+  queue: QuizQuestion[];
+  reviewSummary: string | null;
+}
+
 export const QuestionGeneratorView: React.FC<QuestionGeneratorViewProps> = ({
   lessons,
   questionBank,
@@ -68,32 +86,63 @@ export const QuestionGeneratorView: React.FC<QuestionGeneratorViewProps> = ({
   const initialLesson = lessons.find((l) => l.id === initialLessonId);
 
   const [subMode, setSubMode] = useState<'generate' | 'bank'>('generate');
-  const [selectedLessonId, setSelectedLessonId] = useState<string>(initialLesson?.id || '');
-  const [topic, setTopic] = useState(initialLesson?.topic || 'Komunikasi Rapat & Dunia Kerja');
-  const [sourceText, setSourceText] = useState('');
-  const [hskLevel, setHskLevel] = useState(initialLesson?.hskLevel || 'HSK 3');
-  const [educationLevel, setEducationLevel] = useState<EducationLevel>(
-    initialLesson?.educationLevel || 'sma'
-  );
-  const [count, setCount] = useState(12);
-  const [sections, setSections] = useState<('Mendengar' | 'Membaca' | 'Menulis')[]>([
-    'Membaca',
-    'Menulis',
-    'Mendengar',
-  ]);
-  const [allowedKinds, setAllowedKinds] = useState<QuestionKind[]>([
-    'multiple_choice',
-    'arrange_words',
-    'pinyin_type',
-    'listening',
-  ]);
-  const [easyPct, setEasyPct] = useState(40);
-  const [mediumPct, setMediumPct] = useState(40);
-  const [includePinyin, setIncludePinyin] = useState(true);
-  const [includeExplanation, setIncludeExplanation] = useState(true);
+  const [draft, setDraft, { restored: draftRestored, clearDraft }] =
+    usePersistentDraft<QuestionGenDraft>(
+      'question-gen',
+      {
+        selectedLessonId: initialLesson?.id || '',
+        topic: initialLesson?.topic || 'Komunikasi Rapat & Dunia Kerja',
+        sourceText: '',
+        hskLevel: initialLesson?.hskLevel || 'HSK 3',
+        educationLevel: initialLesson?.educationLevel || 'sma',
+        count: 12,
+        sections: ['Membaca', 'Menulis', 'Mendengar'],
+        allowedKinds: ['multiple_choice', 'arrange_words', 'pinyin_type', 'listening'],
+        easyPct: 40,
+        mediumPct: 40,
+        includePinyin: true,
+        includeExplanation: true,
+        queue: [],
+        reviewSummary: null,
+      },
+      { userId: teacherId }
+    );
 
-  const [queue, setQueue] = useState<QuizQuestion[]>([]);
-  const [reviewSummary, setReviewSummary] = useState<string | null>(null);
+  const {
+    selectedLessonId,
+    topic,
+    sourceText,
+    hskLevel,
+    educationLevel,
+    count,
+    sections,
+    allowedKinds,
+    easyPct,
+    mediumPct,
+    includePinyin,
+    includeExplanation,
+    queue,
+    reviewSummary,
+  } = draft;
+
+  const setSelectedLessonId = (v: string) => setDraft((d) => ({ ...d, selectedLessonId: v }));
+  const setTopic = (v: string) => setDraft((d) => ({ ...d, topic: v }));
+  const setSourceText = (v: string) => setDraft((d) => ({ ...d, sourceText: v }));
+  const setHskLevel = (v: string) => setDraft((d) => ({ ...d, hskLevel: v }));
+  const setEducationLevel = (v: EducationLevel) => setDraft((d) => ({ ...d, educationLevel: v }));
+  const setCount = (v: number) => setDraft((d) => ({ ...d, count: v }));
+  const setSections = (updater: (prev: ('Mendengar' | 'Membaca' | 'Menulis')[]) => ('Mendengar' | 'Membaca' | 'Menulis')[]) =>
+    setDraft((d) => ({ ...d, sections: updater(d.sections) }));
+  const setAllowedKinds = (updater: (prev: QuestionKind[]) => QuestionKind[]) =>
+    setDraft((d) => ({ ...d, allowedKinds: updater(d.allowedKinds) }));
+  const setEasyPct = (v: number) => setDraft((d) => ({ ...d, easyPct: v }));
+  const setMediumPct = (v: number) => setDraft((d) => ({ ...d, mediumPct: v }));
+  const setIncludePinyin = (v: boolean) => setDraft((d) => ({ ...d, includePinyin: v }));
+  const setIncludeExplanation = (v: boolean) => setDraft((d) => ({ ...d, includeExplanation: v }));
+  const setQueue = (next: QuizQuestion[] | ((prev: QuizQuestion[]) => QuizQuestion[])) =>
+    setDraft((d) => ({ ...d, queue: typeof next === 'function' ? next(d.queue) : next }));
+  const setReviewSummary = (v: string | null) => setDraft((d) => ({ ...d, reviewSummary: v }));
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [regenIdx, setRegenIdx] = useState<number | null>(null);
   const [errorInfo, setErrorInfo] = useState<{ code?: string; message: string } | null>(null);
@@ -266,6 +315,7 @@ export const QuestionGeneratorView: React.FC<QuestionGeneratorViewProps> = ({
       topic,
       lessonPlanId: selectedLessonId || undefined,
     });
+    clearDraft({ keepValue: true });
     setNotice(`${toSave.length} soal tersimpan ke Bank Soal Guru.`);
   };
 
@@ -275,6 +325,7 @@ export const QuestionGeneratorView: React.FC<QuestionGeneratorViewProps> = ({
       setNotice('Setujui minimal 1 butir soal terlebih dahulu sebelum membuat paket kuis.');
       return;
     }
+    clearDraft({ keepValue: true });
     navigate('/guru/latihan/baru', {
       state: {
         prefillQuiz: {
@@ -307,6 +358,23 @@ export const QuestionGeneratorView: React.FC<QuestionGeneratorViewProps> = ({
             Bank Soal ({questionBank.length})
           </Button>
         </div>
+        {subMode === 'generate' && (draftRestored || queue.length > 0 || sourceText.trim()) && (
+          <div className="flex items-center gap-2 text-xs text-ink-muted">
+            {draftRestored && <span>Tersimpan otomatis</span>}
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="refresh"
+              onClick={() => {
+                clearDraft();
+                setErrorInfo(null);
+                setNotice(null);
+              }}
+            >
+              Mulai Baru
+            </Button>
+          </div>
+        )}
       </div>
 
       {notice && (

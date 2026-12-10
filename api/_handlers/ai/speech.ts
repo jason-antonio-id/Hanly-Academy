@@ -7,6 +7,7 @@ import {
   createGeminiClient,
   enforceAiQuotasAndRateLimits,
   enforcePrivacyPayload,
+  formatGeminiErrorResponse,
   generateJsonWithRetry,
   logAiRunMetadata,
   ThinkingLevel,
@@ -63,6 +64,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       inlineAudio: data.audioBase64 ? { mimeType: data.mimeType || 'audio/webm', data: data.audioBase64 } : undefined,
       thinkingLevel: ThinkingLevel.LOW,
       timeoutMs: 25_000,
+      feature: 'speech_analyze',
     });
     const hash = crypto.createHash('sha256').update(JSON.stringify(out)).digest('hex').slice(0, 16);
     await logAiRunMetadata({
@@ -80,7 +82,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     });
     sendJson(res, 200, out);
   } catch (err) {
-    const isTimeout = err instanceof Error && err.message === 'AI_TIMEOUT';
+    const errOut = formatGeminiErrorResponse(err, {
+      feature: 'speech_analyze',
+      model: env.geminiModel,
+    });
     await logAiRunMetadata({
       userId: user.id,
       classId: data.classId,
@@ -92,12 +97,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       inputSummary: `${data.hskLevel}: ${data.targetText.slice(0, 40)}`,
       outputHash: 'error',
       status: 'error',
-      errorCode: isTimeout ? 'timeout' : 'model_error',
+      errorCode: errOut.code,
       durationMs: Date.now() - startedAt,
     });
-    sendJson(res, isTimeout ? 504 : 502, {
-      code: isTimeout ? 'timeout' : 'model_error',
-      message: isTimeout ? 'Waktu tunggu analisis audio habis.' : 'Gagal menganalisis rekaman suara.',
+    sendJson(res, errOut.httpStatus, {
+      code: errOut.code,
+      message: errOut.message,
     });
   }
 }

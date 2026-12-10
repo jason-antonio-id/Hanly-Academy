@@ -20,6 +20,7 @@ import {
   readLastOfflineFotoKataResult,
   useOfflineAiQueue,
 } from '../lib/sync/offlineAiQueue';
+import { usePersistentDraft } from '../hooks/usePersistentDraft';
 
 const MAX_IMAGE_EDGE = 1024;
 const JPEG_QUALITY = 0.7;
@@ -86,14 +87,19 @@ async function compressImageToJpegBase64(file: File): Promise<{
   return out;
 }
 
+interface FotoKataDraft {
+  hintLabel: string;
+  result: AiVisionOutput | null;
+}
+
 interface FotoKataInnerProps {
   ctx: StudentAiContextValue;
   cameraInputRef: React.RefObject<HTMLInputElement | null>;
   galleryInputRef: React.RefObject<HTMLInputElement | null>;
   previewUrl: string;
   setPreviewUrl: React.Dispatch<React.SetStateAction<string>>;
-  result: AiVisionOutput | null;
-  setResult: React.Dispatch<React.SetStateAction<AiVisionOutput | null>>;
+  onHasResultChange: (hasResult: boolean) => void;
+  clearTriggerRef: React.MutableRefObject<(() => void) | null>;
 }
 
 const FotoKataInner: React.FC<FotoKataInnerProps> = ({
@@ -102,8 +108,8 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
   galleryInputRef,
   previewUrl,
   setPreviewUrl,
-  result,
-  setResult,
+  onHasResultChange,
+  clearTriggerRef,
 }) => {
   const { db } = useDb();
   const navigate = useNavigate();
@@ -111,7 +117,19 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
   const [imageBase64, setImageBase64] = useState<string>('');
   const [mimeType, setMimeType] = useState<string>('image/jpeg');
   const [imageSizeKB, setImageSizeKB] = useState<number>(0);
-  const [hintLabel, setHintLabel] = useState<string>('');
+  const [draft, setDraft, { restored: draftRestored, clearDraft }] =
+    usePersistentDraft<FotoKataDraft>(
+      'foto-kata',
+      { hintLabel: '', result: null },
+      { userId: ctx.studentId }
+    );
+  const { hintLabel, result } = draft;
+  const setHintLabel = (v: string) => setDraft((d) => ({ ...d, hintLabel: v }));
+  const setResult = React.useCallback(
+    (next: AiVisionOutput | null) => setDraft((d) => ({ ...d, result: next })),
+    [setDraft]
+  );
+
   const [analyzing, setAnalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [errorNeedsConsentAction, setErrorNeedsConsentAction] = useState(false);
@@ -119,6 +137,10 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
   const connectivity = useConnectivity();
   const offlineQueue = useOfflineAiQueue();
   const pendingVisionCount = offlineQueue.filter((q) => q.type === 'vision').length;
+
+  React.useEffect(() => {
+    onHasResultChange(Boolean(result));
+  }, [onHasResultChange, result]);
 
   React.useEffect(() => {
     const cached = readLastOfflineFotoKataResult();
@@ -155,16 +177,23 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
     }
   };
 
-  const clearPhoto = () => {
+  const clearPhoto = React.useCallback(() => {
     setPreviewUrl('');
     setImageBase64('');
     setImageSizeKB(0);
-    setResult(null);
+    clearDraft();
     setErrorMsg(null);
     setErrorNeedsConsentAction(false);
     if (cameraInputRef.current) cameraInputRef.current.value = '';
     if (galleryInputRef.current) galleryInputRef.current.value = '';
-  };
+  }, [cameraInputRef, clearDraft, galleryInputRef, setPreviewUrl]);
+
+  React.useEffect(() => {
+    clearTriggerRef.current = clearPhoto;
+    return () => {
+      clearTriggerRef.current = null;
+    };
+  }, [clearPhoto, clearTriggerRef]);
 
   const handleAnalyze = async (overrideHint?: string) => {
     const effectiveHint = (overrideHint ?? hintLabel).trim();
@@ -281,6 +310,7 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
       sourceLabel: 'Foto Kata (AI)',
       tags: out.categoryTag ? [out.categoryTag] : undefined,
     });
+    clearDraft({ keepValue: true });
     showToast(`"${out.hanzi}" disimpan ke Flashcard Kosakata.`);
   };
 
@@ -294,11 +324,23 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
       )}
       <Card padding="md" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <AiBadge label="Foto Kata" variant="subtle" />
-          <span className="text-xs text-ink-muted tabular-nums">
-            {imageSizeKB > 0 ? `${imageSizeKB} KB · ` : ''}
-            Sisa {remainingQuota}/{STUDENT_DAILY_LIMITS.fotoKata} hari ini
-          </span>
+          <div className="flex items-center gap-2">
+            <AiBadge label="Foto Kata" variant="subtle" />
+            {draftRestored && (hintLabel || result) && (
+              <span className="text-xs text-ink-muted">Tersimpan otomatis</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {(previewUrl || hintLabel || result) && (
+              <Button size="sm" variant="ghost" icon="refresh" onClick={clearPhoto}>
+                Mulai Baru
+              </Button>
+            )}
+            <span className="text-xs text-ink-muted tabular-nums">
+              {imageSizeKB > 0 ? `${imageSizeKB} KB · ` : ''}
+              Sisa {remainingQuota}/{STUDENT_DAILY_LIMITS.fotoKata} hari ini
+            </span>
+          </div>
         </div>
 
         <input
@@ -515,8 +557,9 @@ const FotoKataInner: React.FC<FotoKataInnerProps> = ({
 export const SiswaFotoKataScreen: React.FC = () => {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const clearTriggerRef = useRef<(() => void) | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>('');
-  const [result, setResult] = useState<AiVisionOutput | null>(null);
+  const [hasResult, setHasResult] = useState<boolean>(false);
 
   return (
     <div className="max-w-2xl mx-auto space-y-4 pb-10">
@@ -524,12 +567,15 @@ export const SiswaFotoKataScreen: React.FC = () => {
         title="Foto Kata (AI)"
         subtitle="Foto satu benda di sekitarmu untuk mengetahui kosakata Mandarin dan menyimpannya ke Flashcard Kosakata."
         actions={
-          previewUrl || result ? (
+          previewUrl || hasResult ? (
             <Button
               size="sm"
               variant="secondary"
               icon="photo_camera"
-              onClick={() => cameraInputRef.current?.click()}
+              onClick={() => {
+                clearTriggerRef.current?.();
+                cameraInputRef.current?.click();
+              }}
             >
               Foto Ulang
             </Button>
@@ -544,8 +590,8 @@ export const SiswaFotoKataScreen: React.FC = () => {
             galleryInputRef={galleryInputRef}
             previewUrl={previewUrl}
             setPreviewUrl={setPreviewUrl}
-            result={result}
-            setResult={setResult}
+            onHasResultChange={setHasResult}
+            clearTriggerRef={clearTriggerRef}
           />
         )}
       </StudentAiGate>

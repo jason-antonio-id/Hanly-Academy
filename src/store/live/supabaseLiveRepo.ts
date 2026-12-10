@@ -1,5 +1,7 @@
 import { supabase } from '../../lib/supabase/client';
 import type { Json } from '../../lib/supabase/database.types';
+import { toPgUuid } from '../../lib/supabase/repos/shared';
+import { flushSyncOutbox } from '../../lib/sync/status';
 import type {
   LiveParticipant,
   LivePollChoice,
@@ -25,9 +27,30 @@ import {
 export type { LiveSessionDetailBundle } from './supabaseLiveMappers';
 export { fetchLiveSessionBundle, getLiveServerNowMs } from './supabaseLiveMappers';
 
+export function translateLiveStartError(rawMessage?: string | null): string {
+  const raw = (rawMessage || '').trim();
+  if (!raw) return 'Gagal memulai sesi Kuis Live di server.';
+  if (/kuis tidak ditemukan|bukan milik anda/i.test(raw)) {
+    return 'Kuis ini belum tersinkron ke server. Tunggu beberapa detik lalu coba lagi.';
+  }
+  if (/hanya pengajar|hanya guru|is_guru/i.test(raw)) {
+    return 'Hanya akun guru yang bisa memulai Kuis Live.';
+  }
+  if (/tanpa soal|belum punya soal|disetujui|no approved|review_status/i.test(raw)) {
+    return 'Kuis ini belum punya soal yang disetujui.';
+  }
+  if (/invalid input syntax for type uuid/i.test(raw)) {
+    return 'ID kuis atau kelas tidak valid untuk Kuis Live.';
+  }
+  return raw;
+}
+
 export const supabaseLiveRepo: LiveRepo = {
   async createSession(input: CreateLiveSessionInput): Promise<LiveSessionEntity> {
     if (!supabase) throw new Error('Supabase belum dikonfigurasi.');
+
+    await flushSyncOutbox().catch(() => undefined);
+
     const settingsPayload: Json = {
       mode: input.mode,
       teamCount: input.teamCount || 2,
@@ -38,15 +61,19 @@ export const supabaseLiveRepo: LiveRepo = {
     };
 
     const { data, error } = await supabase.rpc('live_start', {
-      p_quiz_id: input.quizId,
-      p_class_id: input.classId || null,
+      p_quiz_id: toPgUuid(input.quizId),
+      p_class_id: input.classId ? toPgUuid(input.classId) : null,
       p_settings: settingsPayload,
     });
     if (error || !data || typeof data !== 'object') {
-      throw new Error(error?.message || 'Gagal memulai sesi Kuis Live di server.');
+      throw new Error(translateLiveStartError(error?.message));
     }
-    const res = data as { sessionId?: string };
+    const res = data as { sessionId?: string; questionCount?: number };
     if (!res.sessionId) throw new Error('ID sesi Kuis Live tidak ditemukan.');
+    if (typeof res.questionCount === 'number' && res.questionCount === 0) {
+      await supabase.rpc('live_end', { p_session_id: res.sessionId }).then(() => undefined, () => undefined);
+      throw new Error('Kuis ini belum punya soal yang disetujui.');
+    }
     const bundle = await fetchLiveSessionBundle(res.sessionId);
     if (!bundle.session) throw new Error('Gagal memuat sesi Kuis Live.');
     return bundle.session;
@@ -214,7 +241,7 @@ export const supabaseLiveRepo: LiveRepo = {
     if (!supabase) return;
     await supabase.rpc('live_kick', {
       p_session_id: sessionId,
-      p_student_id: participantId,
+      p_student_id: toPgUuid(participantId),
     });
   },
 
@@ -300,7 +327,7 @@ export const supabaseLiveRepo: LiveRepo = {
       .from('live_participants')
       .update({ last_seen: new Date().toISOString() })
       .eq('session_id', entry.sessionId)
-      .eq('student_id', entry.participantId);
+      .eq('student_id', toPgUuid(entry.participantId));
   },
 
   subscribePresence(sessionId: string, cb: (entries: LivePresenceEntry[]) => void): () => void {

@@ -5,6 +5,7 @@ import { HarmBlockThreshold, HarmCategory, ThinkingLevel } from '@google/genai';
 const mockState = {
   authUser: { id: 'stu-1', role: 'siswa' as 'siswa' | 'guru', email: 's@example.test' },
   hasActiveExam: false,
+  customAttempts: null as Array<Record<string, unknown>> | null,
   geminiReplyJson: {
     answer: 'Pola 就 menekankan tindakan cepat atau lebih awal, sedangkan 才 menandakan lebih lambat dari dugaan.',
     socraticHint: 'Coba perhatikan apakah pembicara menganggap waktunya lebih cepat atau lebih lambat.',
@@ -13,6 +14,7 @@ const mockState = {
     isOffTopic: false,
     topicTag: 'tata_bahasa_hsk',
   } as Record<string, unknown>,
+  geminiRawText: null as string | null,
   geminiSafetyBlock: false,
   geminiDelayMs: 0,
 };
@@ -29,7 +31,7 @@ const mockGenerateContent = vi.fn(async (_args?: unknown) => {
     };
   }
   return {
-    text: JSON.stringify(mockState.geminiReplyJson),
+    text: mockState.geminiRawText !== null ? mockState.geminiRawText : JSON.stringify(mockState.geminiReplyJson),
     candidates: [{ finishReason: 'STOP' }],
   };
 });
@@ -85,6 +87,9 @@ vi.mock('../../api/_lib/supabase', () => ({
           is: () => obj,
           limit: async () => {
             if (table === 'attempts') {
+              if (mockState.customAttempts !== null) {
+                return { data: mockState.customAttempts, error: null };
+              }
               return { data: mockState.hasActiveExam ? [{ id: 'att-running-1' }] : [], error: null };
             }
             return { data: [], error: null };
@@ -103,7 +108,7 @@ vi.mock('../../api/_lib/supabase', () => ({
 import aiActionHandler from '../../api/ai/[action]';
 import chatHandler from '../../api/_handlers/ai/chat';
 import titleHandler from '../../api/_handlers/ai/title';
-import visionHandler from '../../api/_handlers/ai/vision';
+import visionHandler, { VISION_RESPONSE_SCHEMA } from '../../api/_handlers/ai/vision';
 import healthHandler from '../../api/health';
 import {
   ACTIVE_EXAM_REFUSAL,
@@ -111,7 +116,8 @@ import {
   OFF_TOPIC_REFUSAL,
   OFF_TOPIC_SESSION_TITLE,
 } from '../../api/_lib/xiaoBaoGuard';
-import { XIAO_BAO_SAFETY_SETTINGS } from '../../api/_lib/gemini';
+import { hasActiveStudentExamInSupabase, XIAO_BAO_SAFETY_SETTINGS } from '../../api/_lib/gemini';
+import { VISION_SYSTEM_PROMPT } from '../../api/_lib/prompts';
 import { mapAiHttpError } from '../services/ai/types';
 import { quizQuestions } from '../data/quizData';
 import { SIMULATION_QUESTION_BANK } from '../services/ai/simulationQuestionBank';
@@ -129,12 +135,16 @@ function createMockRes() {
     jsonBody: null as unknown,
     chunks: [] as string[],
     headers: {} as Record<string, string>,
+    flushed: false,
   };
   const res = {
     setHeader: (k: string, v: string) => {
       result.headers[k] = v;
       return res;
     },
+    flushHeaders: vi.fn(() => {
+      result.flushed = true;
+    }),
     status: (code: number) => {
       result.statusCode = code;
       return res;
@@ -242,6 +252,8 @@ describe('Bagian F: Guardrail Xiao Bao (Fokus Studi, 18+, Jailbreak, Ujian Aktif
   beforeEach(() => {
     mockState.authUser = { id: 'stu-1', role: 'siswa', email: 's@example.test' };
     mockState.hasActiveExam = false;
+    mockState.customAttempts = null;
+    mockState.geminiRawText = null;
     mockState.geminiSafetyBlock = false;
     mockState.geminiDelayMs = 0;
     mockState.geminiReplyJson = {
@@ -435,6 +447,8 @@ describe('Bagian A & B: Dispatcher /api/ai/[action], Vision, Chat timeout/safety
   beforeEach(() => {
     mockState.authUser = { id: 'stu-1', role: 'siswa', email: 's@example.test' };
     mockState.hasActiveExam = false;
+    mockState.customAttempts = null;
+    mockState.geminiRawText = null;
     mockState.geminiSafetyBlock = false;
     mockState.geminiDelayMs = 0;
     mockGenerateContent.mockClear();
@@ -497,11 +511,102 @@ describe('Bagian A & B: Dispatcher /api/ai/[action], Vision, Chat timeout/safety
 
     const callArg = mockGenerateContent.mock.calls[0]?.[0] as
       | {
-          config?: { thinkingConfig?: { thinkingLevel?: string; thinkingBudget?: unknown } };
+          contents?: Array<{ parts?: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> }>;
+          config?: {
+            thinkingConfig?: { thinkingLevel?: string; thinkingBudget?: unknown };
+            responseSchema?: { required?: string[] };
+          };
         }
       | undefined;
     expect(callArg?.config?.thinkingConfig?.thinkingLevel).toBe(ThinkingLevel.LOW);
     expect(callArg?.config?.thinkingConfig?.thinkingBudget).toBeUndefined();
+    expect(callArg?.config?.responseSchema).toEqual(VISION_RESPONSE_SCHEMA);
+    expect(callArg?.config?.responseSchema?.required).toEqual([
+      'refused',
+      'hanzi',
+      'pinyin',
+      'meaningId',
+      'confidence',
+    ]);
+    // inlineImage must come BEFORE text
+    const sentParts = callArg?.contents?.[0]?.parts || [];
+    expect(sentParts[0]?.inlineData).toEqual({ mimeType: 'image/jpeg', data: 'dGVzdA==' });
+    expect(typeof sentParts[1]?.text).toBe('string');
+    expect(sentParts[1]?.text?.trim().startsWith('{')).toBe(false);
+    expect(sentParts[1]?.text).toContain('Lihat foto ini.');
+    expect(sentParts[1]?.text).not.toContain('Petunjuk');
+    expect(VISION_SYSTEM_PROMPT).toMatch(/objek UTAMA/);
+    expect(VISION_SYSTEM_PROMPT).toMatch(/Tangan/);
+    expect(VISION_SYSTEM_PROMPT).toMatch(/latar/);
+
+    // 1a. Photo without hint returning empty hanzi/pinyin retries ONCE with confidence-rendah instruction
+    mockGenerateContent.mockClear();
+    mockGenerateContent
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          refused: false,
+          hanzi: '',
+          pinyin: '',
+          meaningId: '',
+          confidence: 0.1,
+        }),
+        candidates: [{ finishReason: 'STOP' }],
+      })
+      .mockResolvedValueOnce({
+        text: JSON.stringify({
+          refused: false,
+          hanzi: '水杯',
+          pinyin: 'shuǐbēi',
+          meaningId: 'gelas air',
+          confidence: 0.35,
+        }),
+        candidates: [{ finishReason: 'STOP' }],
+      });
+    const rVisionRetry = createMockRes();
+    await visionHandler(makeVisionReq(), rVisionRetry.res);
+    expect(rVisionRetry.result.statusCode).toBe(200);
+    expect(rVisionRetry.result.jsonBody).toMatchObject({ hanzi: '水杯', confidence: 0.35 });
+    expect(mockGenerateContent).toHaveBeenCalledTimes(2);
+    const retryCall = mockGenerateContent.mock.calls[1]?.[0] as
+      | { contents?: Array<{ parts?: Array<{ text?: string }> }> }
+      | undefined;
+    expect(retryCall?.contents?.[0]?.parts?.[1]?.text).toContain(
+      'Pilih satu benda terbaik walau kurang yakin dan beri confidence rendah.'
+    );
+
+    // 1b. Invalid JSON raw response & refused=true each log first 300 chars via console.error
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      mockState.geminiRawText = 'INVALID_JSON_' + 'Z'.repeat(350);
+      const rVisionBadJson = createMockRes();
+      await visionHandler(makeVisionReq(), rVisionBadJson.res);
+      expect(rVisionBadJson.result.statusCode).toBe(502);
+      expect(errSpy).toHaveBeenCalled();
+      const logged = errSpy.mock.calls[0]?.join(' ') || '';
+      expect(logged).toContain(('INVALID_JSON_' + 'Z'.repeat(350)).slice(0, 300));
+      expect(logged).not.toContain('Z'.repeat(300));
+
+      errSpy.mockClear();
+      const refusedRaw = JSON.stringify({
+        refused: true,
+        refusalReason: 'Foto ini tidak bisa diproses. ' + 'R'.repeat(350),
+        hanzi: '',
+        pinyin: '',
+        meaningId: '',
+        confidence: 0,
+      });
+      mockState.geminiRawText = refusedRaw;
+      const rVisionRefused = createMockRes();
+      await visionHandler(makeVisionReq(), rVisionRefused.res);
+      expect(rVisionRefused.result.statusCode).toBe(200);
+      expect(errSpy).toHaveBeenCalled();
+      const refusedLogged = errSpy.mock.calls[0]?.join(' ') || '';
+      expect(refusedLogged).toContain(refusedRaw.slice(0, 300));
+      expect(refusedLogged).not.toContain(refusedRaw.slice(0, 301));
+    } finally {
+      mockState.geminiRawText = null;
+      errSpy.mockRestore();
+    }
 
     // 2. Safety block on vision -> 400 safety_blocked; chat -> 200 safe refusal
     mockState.geminiSafetyBlock = true;
@@ -562,6 +667,78 @@ describe('Bagian A & B: Dispatcher /api/ai/[action], Vision, Chat timeout/safety
     expect(mapAiHttpError(503).recoverable).toBe(false);
     expect(mapAiHttpError(504).code).toBe('timeout');
     expect(mapAiHttpError(502).code).toBe('model_error');
+  });
+
+  it('memanggil res.flushHeaders() dan mengirim event {"type":"start"} sebelum memanggil Gemini pada mode stream', async () => {
+    mockState.geminiReplyJson = {
+      answer: 'Kata 会议 berarti rapat.',
+      socraticHint: 'Coba buat kalimat sederhana.',
+      citations: [],
+      grounded: false,
+      isOffTopic: false,
+      topicTag: 'kosakata_hsk',
+    };
+    const rStream = createMockRes();
+    let sawFlushedBeforeGemini = false;
+    let sawStartEventBeforeGemini = false;
+
+    mockGenerateContent.mockImplementationOnce(async () => {
+      sawFlushedBeforeGemini = rStream.result.flushed;
+      sawStartEventBeforeGemini = rStream.result.chunks[0]?.includes('{"type":"start"}') || false;
+      return {
+        text: JSON.stringify(mockState.geminiReplyJson),
+        candidates: [{ finishReason: 'STOP' }],
+      };
+    });
+
+    await chatHandler(makeChatReq('Apa arti 会议?', true), rStream.res);
+    expect(sawFlushedBeforeGemini).toBe(true);
+    expect(sawStartEventBeforeGemini).toBe(true);
+    expect(rStream.result.chunks.some((c) => c.includes('"type":"delta"'))).toBe(true);
+    expect(rStream.result.chunks.some((c) => c.includes('"type":"done"'))).toBe(true);
+  });
+
+  it('hasActiveStudentExamInSupabase mengabaikan attempt berjalan yang deadline_at sudah lewat atau tanpa deadline > 6 jam lalu', async () => {
+    const now = Date.now();
+    // 1. Expired deadline_at -> NOT active
+    mockState.customAttempts = [
+      {
+        id: 'att-expired',
+        deadline_at: new Date(now - 60_000).toISOString(),
+        started_at: new Date(now - 30 * 60_000).toISOString(),
+      },
+    ];
+    expect(await hasActiveStudentExamInSupabase('stu-1')).toBe(false);
+
+    // 2. No deadline_at and created/started > 6 hours ago -> NOT active
+    mockState.customAttempts = [
+      {
+        id: 'att-stale-no-deadline',
+        deadline_at: null,
+        started_at: new Date(now - 7 * 60 * 60 * 1000).toISOString(),
+      },
+    ];
+    expect(await hasActiveStudentExamInSupabase('stu-1')).toBe(false);
+
+    // 3. No deadline_at and created/started 1 hour ago -> ACTIVE
+    mockState.customAttempts = [
+      {
+        id: 'att-recent-no-deadline',
+        deadline_at: null,
+        started_at: new Date(now - 60 * 60 * 1000).toISOString(),
+      },
+    ];
+    expect(await hasActiveStudentExamInSupabase('stu-1')).toBe(true);
+
+    // 4. Future deadline_at -> ACTIVE
+    mockState.customAttempts = [
+      {
+        id: 'att-active-future',
+        deadline_at: new Date(now + 15 * 60_000).toISOString(),
+        started_at: new Date(now - 5 * 60_000).toISOString(),
+      },
+    ];
+    expect(await hasActiveStudentExamInSupabase('stu-1')).toBe(true);
   });
 });
 

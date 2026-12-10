@@ -6,9 +6,13 @@ import type {
   MediaMetadata,
 } from '../wave2Types';
 import { getLiveRepo, getMediaRepo, resolveBackendMode } from './index';
+import { localLiveRepo } from './localLiveRepo';
 
 export function useLiveSession(sessionId?: string | null) {
-  const repo = useMemo(() => getLiveRepo(), []);
+  const repo = useMemo(
+    () => (sessionId && sessionId.startsWith('live_') ? localLiveRepo : getLiveRepo()),
+    [sessionId]
+  );
   const [session, setSession] = useState<LiveSessionEntity | null>(null);
   const [leaderboard, setLeaderboard] = useState<LiveLeaderboardRow[]>([]);
   const [loading, setLoading] = useState<boolean>(Boolean(sessionId));
@@ -42,7 +46,10 @@ export function usePresence(
   sessionId?: string | null,
   participant?: { participantId: string; displayName: string; role: 'guru' | 'siswa' } | null
 ) {
-  const repo = useMemo(() => getLiveRepo(), []);
+  const repo = useMemo(
+    () => (sessionId && sessionId.startsWith('live_') ? localLiveRepo : getLiveRepo()),
+    [sessionId]
+  );
   const [entries, setEntries] = useState<LivePresenceEntry[]>([]);
 
   useEffect(() => {

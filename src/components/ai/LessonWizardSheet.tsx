@@ -16,6 +16,7 @@ import {
   AiGatewayError,
   runSimulatedLessonPlan,
 } from '../../services/ai';
+import { usePersistentDraft } from '../../hooks/usePersistentDraft';
 
 interface LessonWizardSheetProps {
   isOpen: boolean;
@@ -40,6 +41,18 @@ const TEACHING_STYLES = [
 ];
 const SKILL_OPTIONS = ['Menyimak', 'Berbicara', 'Membaca', 'Menulis', 'Tata Bahasa', 'Kosakata'];
 
+interface LessonWizardDraft {
+  step: 1 | 2 | 3;
+  classId: string;
+  topic: string;
+  hskLevel: string;
+  educationLevel: EducationLevel;
+  durationMinutes: number;
+  teachingStyle: string;
+  focusSkills: string[];
+  sourceNotes: string;
+}
+
 export const LessonWizardSheet: React.FC<LessonWizardSheetProps> = ({
   isOpen,
   onClose,
@@ -51,15 +64,45 @@ export const LessonWizardSheet: React.FC<LessonWizardSheetProps> = ({
   const classRepo = useClassRepo();
   const classes = classRepo.list();
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [classId, setClassId] = useState<string>(classes[0]?.id || '');
-  const [topic, setTopic] = useState('Komunikasi Rapat & Dunia Kerja');
-  const [hskLevel, setHskLevel] = useState('HSK 3');
-  const [educationLevel, setEducationLevel] = useState<EducationLevel>(defaultEducationLevel);
-  const [durationMinutes, setDurationMinutes] = useState(90);
-  const [teachingStyle, setTeachingStyle] = useState(TEACHING_STYLES[0]);
-  const [focusSkills, setFocusSkills] = useState<string[]>(['Menyimak', 'Berbicara', 'Tata Bahasa']);
-  const [sourceNotes, setSourceNotes] = useState('');
+  const [draft, setDraft, { restored: draftRestored, clearDraft }] =
+    usePersistentDraft<LessonWizardDraft>(
+      'lesson-wizard',
+      {
+        step: 1,
+        classId: classes[0]?.id || '',
+        topic: 'Komunikasi Rapat & Dunia Kerja',
+        hskLevel: 'HSK 3',
+        educationLevel: defaultEducationLevel,
+        durationMinutes: 90,
+        teachingStyle: TEACHING_STYLES[0],
+        focusSkills: ['Menyimak', 'Berbicara', 'Tata Bahasa'],
+        sourceNotes: '',
+      },
+      { userId: teacherId }
+    );
+
+  const {
+    step,
+    classId,
+    topic,
+    hskLevel,
+    educationLevel,
+    durationMinutes,
+    teachingStyle,
+    focusSkills,
+    sourceNotes,
+  } = draft;
+
+  const setStep = (s: 1 | 2 | 3) => setDraft((d) => ({ ...d, step: s }));
+  const setClassId = (v: string) => setDraft((d) => ({ ...d, classId: v }));
+  const setTopic = (v: string) => setDraft((d) => ({ ...d, topic: v }));
+  const setHskLevel = (v: string) => setDraft((d) => ({ ...d, hskLevel: v }));
+  const setEducationLevel = (v: EducationLevel) => setDraft((d) => ({ ...d, educationLevel: v }));
+  const setDurationMinutes = (v: number) => setDraft((d) => ({ ...d, durationMinutes: v }));
+  const setTeachingStyle = (v: string) => setDraft((d) => ({ ...d, teachingStyle: v }));
+  const setFocusSkills = (updater: (prev: string[]) => string[]) =>
+    setDraft((d) => ({ ...d, focusSkills: updater(d.focusSkills) }));
+  const setSourceNotes = (v: string) => setDraft((d) => ({ ...d, sourceNotes: v }));
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorInfo, setErrorInfo] = useState<{ code?: string; message: string } | null>(null);
@@ -97,7 +140,6 @@ export const LessonWizardSheet: React.FC<LessonWizardSheetProps> = ({
   const handleClose = () => {
     handleCancelGeneration();
     setErrorInfo(null);
-    setStep(1);
     onClose();
   };
 
@@ -135,7 +177,7 @@ export const LessonWizardSheet: React.FC<LessonWizardSheetProps> = ({
         classId: classId || undefined,
         fromCache: result.meta.fromCache,
       });
-      setStep(1);
+      clearDraft();
       onClose();
     } catch (err) {
       if (err instanceof AiGatewayError) {
@@ -161,13 +203,14 @@ export const LessonWizardSheet: React.FC<LessonWizardSheetProps> = ({
       classId: classId || undefined,
       fromCache: true,
     });
+    clearDraft();
     onClose();
   };
 
   const content = (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-line">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-line">
+        <div className="flex flex-wrap items-center gap-2">
           {[1, 2, 3].map((num) => (
             <button
               key={num}
@@ -185,6 +228,22 @@ export const LessonWizardSheet: React.FC<LessonWizardSheetProps> = ({
             </button>
           ))}
         </div>
+        {(draftRestored || step > 1 || sourceNotes.trim()) && !isGenerating && (
+          <div className="flex items-center gap-2 text-xs text-ink-muted">
+            {draftRestored && <span>Tersimpan otomatis</span>}
+            <Button
+              size="sm"
+              variant="ghost"
+              icon="refresh"
+              onClick={() => {
+                clearDraft();
+                setErrorInfo(null);
+              }}
+            >
+              Mulai Baru
+            </Button>
+          </div>
+        )}
       </div>
 
       {errorInfo && (

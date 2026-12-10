@@ -116,6 +116,8 @@ export function parseAndValidateTutorOutput(raw: unknown, fallbackCitations: str
 
 export function parseAndValidateVisionOutput(raw: unknown): AiVisionOutput {
   if (!raw || typeof raw !== 'object') {
+    const preview = typeof raw === 'string' ? raw : String(raw ?? '');
+    console.error('[FotoKata] Gagal parsing keluaran model (300 char):', preview.slice(0, 300));
     throw new AiGatewayError('model_error', 'Keluaran Foto Kata tidak valid.');
   }
   const obj = raw as Record<string, unknown>;
@@ -137,12 +139,24 @@ export function parseAndValidateVisionOutput(raw: unknown): AiVisionOutput {
   const firstWord = Array.isArray(obj.words) && obj.words.length > 0
     ? (obj.words[0] as Record<string, unknown>)
     : null;
-  const source = obj.hanzi ? obj : firstWord || obj;
+  const hasPrimaryWord = Boolean(obj.hanzi || obj.hanzi_text || obj.word);
+  const source = hasPrimaryWord ? obj : firstWord || obj;
 
-  const hanzi = String(source.hanzi || '').trim();
-  const pinyin = String(source.pinyin || '').trim();
-  const meaningId = String(source.meaningId || source.meaning || obj.meaningId || '').trim();
+  const hanzi = String(
+    source.hanzi || source.hanzi_text || source.word || obj.hanzi || obj.hanzi_text || obj.word || ''
+  ).trim();
+  const pinyin = String(source.pinyin || obj.pinyin || '').trim();
+  const meaningId = String(
+    source.meaningId || source.meaning || source.arti || obj.meaningId || obj.meaning || obj.arti || ''
+  ).trim();
   if (!hanzi || !pinyin) {
+    let preview = '';
+    try {
+      preview = JSON.stringify(raw);
+    } catch {
+      preview = String(raw);
+    }
+    console.error('[FotoKata] Gagal parsing keluaran model (300 char):', preview.slice(0, 300));
     throw new AiGatewayError(
       'model_error',
       'AI belum menemukan benda dengan kosakata Mandarin yang jelas pada foto ini.'
@@ -153,9 +167,11 @@ export function parseAndValidateVisionOutput(raw: unknown): AiVisionOutput {
     source.exampleSentence && typeof source.exampleSentence === 'object'
       ? (source.exampleSentence as Record<string, unknown>)
       : null;
-  const exHanzi = String(rawEx?.hanzi || source.exampleHanzi || '').trim();
+  const exHanzi = String(rawEx?.hanzi || rawEx?.hanzi_text || rawEx?.word || source.exampleHanzi || '').trim();
   const exPinyin = String(rawEx?.pinyin || source.examplePinyin || '').trim();
-  const exMeaning = String(rawEx?.meaningId || rawEx?.meaning || source.exampleMeaning || '').trim();
+  const exMeaning = String(
+    rawEx?.meaningId || rawEx?.meaning || rawEx?.arti || source.exampleMeaning || ''
+  ).trim();
 
   const rawConf = Number(source.confidence ?? obj.confidence ?? 0.85);
   const confidence = Math.max(0, Math.min(1, Number.isFinite(rawConf) ? rawConf : 0.85));
